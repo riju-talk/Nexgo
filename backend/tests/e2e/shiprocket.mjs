@@ -161,7 +161,7 @@ const rows = (await db.query("SELECT s.external_service_id, s.service_provider F
 T('Import couriers creates the Shiprocket courier services (labelled Shiprocket, id = courier_company_id)', imp1.s === 200 && imp1.j.offered >= 1 && rows.length >= 1 && rows.every((r) => r.service_provider === 'Shiprocket'), JSON.stringify([imp1.s, imp1.j, rows.length]));
 const imp2 = await adm.c('POST', '/v1/admin/aggregators/shiprocket/import-couriers', {});
 T('Importing again adds nothing new', imp2.s === 200 && imp2.j.newServices === 0 && imp2.j.newProviders === 0, JSON.stringify(imp2.j));
-const listed = (await db.query("SELECT s.display_name AS name FROM courier_services s JOIN courier_providers p ON p.id = s.provider_id WHERE p.aggregator = 'shiprocket' AND s.display_name IN ('Blue Dart Air', 'Aramex Worldwide', 'Delhivery Back Surface')")).rows;
+const listed = (await db.query("SELECT s.display_name AS name, s.code FROM courier_services s JOIN courier_providers p ON p.id = s.provider_id WHERE p.aggregator = 'shiprocket' AND s.code IN ('blue-dart-air-900', 'aramex-worldwide-901', 'delhivery-back-surface-902')")).rows;
 T("Fetch couriers adds only couriers Shiprocket's price check offers: Blue Dart Air (only on the general courier list) is not added", !listed.some((r) => r.name === 'Blue Dart Air'), JSON.stringify(listed));
 T('International and reverse services on the general list are not added either', !listed.some((r) => r.name !== 'Blue Dart Air'), JSON.stringify(listed));
 const seeded = (await db.query("SELECT count(*)::int AS n FROM courier_services s JOIN courier_providers p ON p.id = s.provider_id WHERE p.aggregator = 'shiprocket' AND s.code IN ('amazon-shipping-surface-2kg-32', 'delhivery-surface-43', 'xpressbees-surface-5kg-25')")).rows[0].n;
