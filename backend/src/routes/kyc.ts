@@ -128,6 +128,14 @@ export async function kycRoutes(app: FastifyInstance) {
        VALUES ($1, $2, $3, 'seller_kyc', $4, $5, $6)`,
       [sellerId, request.adminPrincipal!.userId, `kyc.${input.decision}`, sellerId, request.id, JSON.stringify({ rejectionReason: input.rejectionReason ?? null })],
     );
+    if (input.decision === 'verified') { // verified KYC is what "onboarding" waits for: the seller becomes Active (a suspended seller stays suspended)
+      const activated = await db.query(`UPDATE sellers SET state = 'active', updated_at = now() WHERE id = $1 AND state = 'onboarding' RETURNING id`, [sellerId]);
+      if (activated.rowCount) await db.query(
+        `INSERT INTO audit_events (seller_id, actor_user_id, action, target_type, target_id, request_id, metadata)
+         VALUES ($1, $2, 'seller.state_changed', 'seller', $3, $4, $5)`,
+        [sellerId, request.adminPrincipal!.userId, sellerId, request.id, JSON.stringify({ from: 'onboarding', to: 'active', note: 'KYC verified' })],
+      );
+    }
     await notify(sellerId, { kind: 'kyc', title: input.decision === 'verified' ? 'KYC verified' : 'KYC needs your attention', body: input.decision === 'verified' ? 'Your documents were verified.' : (input.rejectionReason ?? 'Please review and resubmit your KYC.'), screen: 'kyc', entityId: sellerId, dedupeKey: `kyc:${sellerId}:${Date.now()}` });
     return result.rows[0];
   });

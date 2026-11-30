@@ -72,6 +72,20 @@ await db.query("UPDATE platform_admins SET otp_email = NULL WHERE user_id = (SEL
   }
 }
 
+// ---- verifying KYC moves the seller from Onboarding to Active (the admin Sellers list showed "Onboarding" next to "KYC Verified")
+{
+  const c = client();
+  await db.query("DELETE FROM admin_email_otps WHERE user_id = (SELECT id FROM users WHERE email = 'admin@nexgo.in')");
+  const first = await c('POST', '/v1/admin/auth/login', { email: 'admin@nexgo.in', password: 'Admin@456' });
+  const ok = await c('POST', '/v1/admin/auth/verify-otp', { otpToken: first.j.otpToken, code: first.j.devCode });
+  const seller = (await db.query("SELECT m.seller_id FROM seller_memberships m JOIN users u ON u.id = m.user_id WHERE u.email = $1", [email])).rows[0].seller_id;
+  await db.query("INSERT INTO seller_kyc (seller_id, pan, status, submitted_at) VALUES ($1, 'ABCDE1234F', 'pending_review', now()) ON CONFLICT (seller_id) DO UPDATE SET status = 'pending_review'", [seller]);
+  const before = (await db.query('SELECT state FROM sellers WHERE id = $1', [seller])).rows[0].state;
+  const d = await c('POST', `/v1/admin/kyc/${seller}/decision`, { decision: 'verified' });
+  const after = (await db.query('SELECT state FROM sellers WHERE id = $1', [seller])).rows[0].state;
+  T('A new seller starts as Onboarding; verifying the KYC makes it Active', ok.s === 200 && before === 'onboarding' && d.s === 200 && after === 'active', `${ok.s} ${before} -> ${d.s} ${after}`);
+}
+
 console.log(out.join('\n'));
 console.log(`\n${out.filter((x) => x.startsWith('PASS')).length}/${out.length} passed`);
 await db.end();

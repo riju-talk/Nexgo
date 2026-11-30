@@ -135,12 +135,11 @@ export class ShiprocketAdapter implements CourierAdapter {
     throw new ShiprocketError(`Shiprocket: ${errorText(json, res.status)}`, res.status >= 500 ? 502 : res.status === 401 || res.status === 403 ? 502 : 422, res.status);
   }
 
-  /** The courier services this aggregator offers, read from the serviceability call on a few typical lanes (Shiprocket has no plain list of courier ids). */
   /**
-   * Every courier service this Shiprocket account can book. Two sources, merged by Shiprocket's courier_company_id:
-   *  1. the account's courier list (GET /courier/courierListWithCounts): every courier company switched on for the account;
-   *  2. rate checks over many lanes, both payment modes and several weights: a courier shows up there only for lanes and weights it serves,
-   *     so a narrow scan (it used to be 4 lanes, prepaid, 0.5 kg) misses most of them. This also catches couriers the list endpoint leaves out.
+   * Every courier service this Shiprocket account can actually BOOK: the couriers that come back in Shiprocket's price checks
+   * (GET /courier/serviceability/) over many lanes, both payment modes and every common weight band ("Amazon Shipping Surface 5kg"
+   * only appears for parcels in its band). Booking refuses a courier the price check does not offer, so couriers that are only on
+   * Shiprocket's general list (GET /courier/courierListWithCounts: 54 domestic of 172 on 2026-11-30, of which 34 were bookable) are left out.
    * Reverse (return pickup), hyperlocal and international services are left out.
    */
   async listServices(): Promise<{ id: string; name: string; type: string }[]> {
@@ -151,24 +150,13 @@ export class ShiprocketAdapter implements CourierAdapter {
       seen.set(key, { id: key, name: label, type: String(type ?? '').toLowerCase() });
     };
     let firstError: unknown = null;
-    try {
-      const body = await this.call('GET', '/courier/courierListWithCounts');
-      for (const c of courierList(body)) {
-        // Seen live (2026-11-28, 172 entries): service_type 1 = domestic forward, 0 = international / SRX, 2 = reverse, 3 = hyperlocal;
-        // mode 1 = air, 0 = surface. `status` is NOT "switched on": Delhivery, DTDC, Amazon etc. all came back with status 0, so it is ignored.
-        const st = c.service_type;
-        if (st !== undefined && st !== null && Number(st) !== 1) continue;
-        if (c.is_hyperlocal === 1 || c.is_hyperlocal === true || c.is_reverse === true || c.is_reverse === 1) continue;
-        add(c.id ?? c.courier_company_id, c.name ?? c.courier_name, Number(c.mode) === 1 ? 'air' : 'surface');
-      }
-    } catch (e) { firstError = e; }
     // Metro, tier-2, North-East, J&K and remote lanes; prepaid and COD; every common weight band (Shiprocket lists couriers such as "Amazon Shipping Surface 5kg" only for parcels in their band).
-    const lanes: [string, string][] = [['110001', '400001'], ['400001', '560001'], ['700001', '110001'], ['600001', '500001'], ['380001', '302001'], ['226001', '781001'], ['411001', '180001'], ['560001', '682001'], ['122001', '744101'], ['452001', '831001']];
+    const lanes: [string, string][] = [['110001', '400001'], ['400001', '560001'], ['700001', '110001'], ['600001', '500001'], ['380001', '302001'], ['226001', '781001'], ['411001', '180001'], ['560001', '682001'], ['122001', '744101'], ['452001', '831001'], ['110001', '110020'], ['400001', '400070'], ['560001', '560100'], ['110001', '122001'], ['500001', '530001'], ['302001', '342001']]; // incl. within-city and within-state lanes
     const checks: string[] = [];
-    for (const [from, to] of lanes) for (const cod of [0, 1]) for (const weight of [0.5, 1, 2, 5, 10]) checks.push(`/courier/serviceability/?pickup_postcode=${from}&delivery_postcode=${to}&weight=${weight}&cod=${cod}`);
+    for (const [from, to] of lanes) for (const cod of [0, 1]) for (const weight of [0.5, 1, 2, 5, 10, 20]) checks.push(`/courier/serviceability/?pickup_postcode=${from}&delivery_postcode=${to}&weight=${weight}&cod=${cod}`);
     for (let k = 0; k < checks.length; k += 6) {
       await Promise.all(checks.slice(k, k + 6).map(async (path) => {
-        try { for (const c of availableCouriers(await this.call('GET', path))) add(c.courier_company_id, c.courier_name, c.mode ?? c.type); }
+        try { for (const c of availableCouriers(await this.call('GET', path))) add(c.courier_company_id, c.courier_name, Number(c.mode) === 1 ? 'air' : 'surface'); }
         catch (e) { firstError = firstError ?? e; }
       }));
     }

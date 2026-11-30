@@ -104,7 +104,7 @@ export async function adminAggregatorRoutes(app: FastifyInstance) {
       // One courier per company (courierBrand): "Blue Dart Air" and "BlueDart Surface 2KG" both sit under Blue Dart.
       const brand = courierBrand(c.name); const providerCode = `${slug(brand)}-${plugin.id}`.slice(0, 64);
       if (providerCode.length < 2) continue;
-      const serviceType = /air/i.test(c.name) || c.type === 'air' ? 'air' : /express/i.test(c.name) || c.type === 'express' ? 'express' : 'surface';
+      const serviceType = c.type === 'air' || c.type === 'surface' || c.type === 'express' ? c.type : /\bair\b/i.test(c.name) ? 'air' : 'surface'; // the aggregator's own mode first ("Ecom Express Surface" is a surface service)
       const provider = await db.query<{ id: string; inserted: boolean }>(
         `INSERT INTO courier_providers (code, name, integration_state, supports_cod, supports_reverse, aggregator) VALUES ($1, $2, 'live', true, false, $3)
          ON CONFLICT (code) DO UPDATE SET aggregator = EXCLUDED.aggregator RETURNING id, (xmax = 0) AS inserted`, [providerCode, brand, plugin.id]);
