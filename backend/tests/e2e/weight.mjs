@@ -72,6 +72,8 @@ const list = await seller('GET', '/v1/weight-disputes?group=pending');
 T('The seller sees 3 pending disputes', list.s === 200 && list.j.total === 3, JSON.stringify(list.j?.total));
 const notes = (await db.query("SELECT count(*)::int AS n FROM seller_notifications WHERE seller_id = $1 AND kind = 'weight'", [sellerId])).rows[0].n;
 T('The seller got one notification per new dispute', notes === 3, String(notes));
+const st = await seller('GET', '/v1/weight-disputes/stats');
+T('The page counters (stats) read 3 needing action and Rs 237.35 on hold', st.s === 200 && Number(st.j.open_count) === 3 && Number(st.j.total_held_paise) === 23735, JSON.stringify(st.j).slice(0, 200));
 r = await sync();
 T('Syncing again creates nothing new', r.j.created === 0 && r.j.settled === 0, JSON.stringify(r.j));
 

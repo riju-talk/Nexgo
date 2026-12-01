@@ -33,7 +33,7 @@ function ActionDialog({ row, onClose, onDone }) {
   const ok = !needsNotes || notes.trim().length >= 10;
   const submit = async () => {
     setBusy(true);
-    try { await apiFetch(`/v1/weight-disputes/${row.id}/action`, { method: 'POST', body: { action, sellerNotes: notes.trim() || undefined } }); showToast(action === 'dispute' ? 'Dispute submitted to the courier' : action === 'accept' ? `Charge accepted — ${inr(extra)} debited from your wallet` : 'Dispute withdrawn'); onDone(); }
+    try { await apiFetch(`/v1/weight-disputes/${row.id}/action`, { method: 'POST', body: { action, sellerNotes: notes.trim() || undefined } }); showToast(action === 'dispute' ? 'Dispute recorded. NEXGO will raise it with the courier before the deadline' : action === 'accept' ? `Charge accepted — ${inr(extra)} debited from your wallet` : 'Dispute withdrawn'); onDone(); }
     catch (e) { showToast(e instanceof ApiError ? e.message : 'Action failed', 'error'); setBusy(false); }
   };
   return (
@@ -48,7 +48,7 @@ function ActionDialog({ row, onClose, onDone }) {
         {open && (
           <div style={{ marginTop: 14, display: 'grid', gap: 12 }}>
             <div style={{ display: 'grid', gap: 8 }}>
-              {[['dispute', 'Dispute the weight', 'Send your evidence to the courier. The held amount stays on hold until they decide.'], ['accept', 'Accept the charge', `${inr(extra)} is debited from your wallet and the case closes.`], ['withdraw', 'Withdraw', 'Close the case and pay the extra charge.']].map(([id, title, hint]) => (
+              {[['dispute', 'Dispute the weight', 'NEXGO raises it with the courier on your behalf before the deadline. Nothing is charged to your wallet until the courier decides.'], ['accept', 'Accept the charge', `${inr(extra)} is debited from your wallet and the case closes.`], ['withdraw', 'Withdraw', 'Close the case and pay the extra charge.']].map(([id, title, hint]) => (
                 <label key={id} style={{ display: 'flex', gap: 10, padding: '10px 12px', borderRadius: 9, border: `1px solid ${action === id ? '#3877fc' : T.BORDER}`, background: action === id ? '#3877fc08' : T.SURFACE, cursor: 'pointer' }}>
                   <input type="radio" name="wd-action" checked={action === id} onChange={() => setAction(id)} style={{ marginTop: 3 }} /><span><b style={{ color: T.TEXT, fontSize: 13.5 }}>{title}</b><small style={{ display: 'block', color: T.TEXT_MUTED, marginTop: 2 }}>{hint}</small></span>
                 </label>
