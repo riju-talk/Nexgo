@@ -5,6 +5,7 @@ import { db, withTransaction } from '../db/client.js';
 import { audit } from '../lib/audit.js';
 import { requireAccountAdmin, requirePlatformAdmin } from '../lib/adminAuth.js';
 import { notify } from '../lib/notify.js';
+import { debitOnce, syncWeightDisputes } from '../lib/weightDisputeSync.js';
 
 // Admin side of weight management: the platform sees every seller's discrepancy and records the courier's decision.
 //   won  -> the courier withdrew the extra charge; nothing is debited (the seller was never charged).
@@ -24,7 +25,7 @@ export async function adminDisputeRoutes(app: FastifyInstance) {
     const total = Number((await db.query<{ n: string }>(`SELECT count(*) AS n ${from}`, params)).rows[0].n);
     const rows = await db.query(
       `SELECT wd.id, wd.status, wd.declared_weight_g, wd.billed_weight_g, wd.difference_g, wd.original_charge_paise, wd.disputed_charge_paise, wd.additional_charge_paise, wd.held_amount_paise,
-              wd.seller_notes, wd.courier_notes, wd.raised_at, wd.dispute_deadline, wd.resolved_at, s.awb, o.order_number, sl.id AS seller_id, sl.legal_name AS seller_name, cp.name AS courier_name
+              wd.seller_notes, wd.courier_notes, wd.raised_at, wd.dispute_deadline, wd.resolved_at, wd.aggregator, wd.external_ref, wd.courier_status, wd.courier_extra_paise, wd.charge_basis, wd.admin_alerted_at, s.awb, o.order_number, sl.id AS seller_id, sl.legal_name AS seller_name, cp.name AS courier_name
        ${from} ORDER BY (wd.status IN ('open','disputed')) DESC, wd.dispute_deadline ASC, wd.id LIMIT ${q.pageSize} OFFSET ${(q.page - 1) * q.pageSize}`, params);
     const counts = await db.query(`SELECT status::text, count(*)::int AS n, COALESCE(sum(additional_charge_paise),0)::bigint AS amount FROM weight_disputes GROUP BY status`);
     return { items: rows.rows, total, page: q.page, pageSize: q.pageSize, pages: Math.max(1, Math.ceil(total / q.pageSize)), counts: Object.fromEntries(counts.rows.map((r) => [r.status, { n: r.n, amountPaise: Number(r.amount) }])) };
@@ -40,16 +41,19 @@ export async function adminDisputeRoutes(app: FastifyInstance) {
       if (current.status !== 'disputed') return { error: `Only disputed cases can be resolved (this one is ${current.status})`, status: 409 as number };
       const updated = (await client.query(`UPDATE weight_disputes SET status = $1::dispute_status_enum, courier_notes = COALESCE($2, courier_notes), resolved_at = now(), updated_at = now() WHERE id = $3 RETURNING id, status, resolved_at`, [input.outcome, input.note ?? null, id])).rows[0];
       await client.query(`INSERT INTO weight_dispute_history (dispute_id, from_status, to_status, changed_by, notes) VALUES ($1, 'disputed', $2::dispute_status_enum, $3, $4)`, [id, input.outcome, admin.userId, input.note ?? null]);
-      if (input.outcome === 'lost' && current.additional_charge_paise > 0) {
-        await client.query(`INSERT INTO wallet_entries (seller_id, entry_type, amount_paise, reference_type, reference_id, idempotency_key, description) VALUES ($1, 'debit', $2, 'weight_dispute', $3, $4, $5) ON CONFLICT (seller_id, idempotency_key) DO NOTHING`,
-          [current.seller_id, current.additional_charge_paise, id, `weight-dispute-${id}`, `Weight dispute lost: additional charge for dispute ${id}`]);
-      }
+      if (input.outcome === 'lost' && current.additional_charge_paise > 0) await debitOnce(client, current.seller_id, id, current.additional_charge_paise, 'Weight dispute lost: extra freight charge');
       await audit(client, { sellerId: current.seller_id, actorUserId: admin.userId, action: `weight_dispute.admin_${input.outcome}`, targetType: 'weight_dispute', targetId: id, requestId: request.id, metadata: { outcome: input.outcome, amountPaise: input.outcome === 'lost' ? current.additional_charge_paise : 0 } });
       return { row: updated, sellerId: current.seller_id };
     });
     if (!('row' in result)) return reply.code(result.status).send({ error: result.error });
     await notify(result.sellerId, { kind: 'weight', title: input.outcome === 'won' ? 'Weight dispute won' : 'Weight dispute lost', body: input.outcome === 'won' ? 'The courier accepted your dispute. No extra charge was made.' : 'The courier upheld its weight. The extra charge was debited from your wallet.', screen: 'weight', entityId: id, dedupeKey: `weight-dispute:${id}` });
     return result.row;
+  });
+
+  // Pull the couriers' weight disputes now (the worker also does it every WEIGHT_DISPUTE_SYNC_MINUTES).
+  app.post('/v1/admin/weight-disputes/sync', { preHandler: [requirePlatformAdmin, requireAccountAdmin] }, async (request) => {
+    const r = await syncWeightDisputes({ error: (o, m) => request.log.error(o, m), info: (m) => request.log.info(m) });
+    return { ...r, unmatched: r.unmatched.length, unmatchedAwbs: r.unmatched.slice(0, 50) };
   });
 
   app.get('/v1/admin/tds', { preHandler: requirePlatformAdmin }, async (request) => pageWithTotal((t, v) => db.query(t, v), 'SELECT t.*, s.legal_name AS seller_name FROM tds_entries t JOIN sellers s ON s.id = t.seller_id ORDER BY t.created_at DESC, t.id', [], pageOf(request.query)));

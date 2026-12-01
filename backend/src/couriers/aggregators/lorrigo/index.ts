@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { config } from '../../../config.js';
 import { LorrigoAdapter } from '../../lorrigo.js';
 import type { Mapped } from '../../../lib/trackingIngest.js';
-import type { AggregatorPlugin, NormalizedEvent, NormalizedUpdate } from '../types.js';
+import type { AggregatorPlugin, CourierWeightDispute, NormalizedEvent, NormalizedUpdate } from '../types.js';
 
 // Lorrigo pushes every tracking change to the URL saved in its dashboard (Webhooks), with the token we chose in the x-api-key header.
 // The payload carries the whole history, so it is replayed idempotently: an event is unique per (awb, status, timestamp).
@@ -71,6 +71,13 @@ export const lorrigo: AggregatorPlugin = {
     if (!credentials.apiKey) throw Object.assign(new Error('Lorrigo is not configured on this server.'), { statusCode: 503, expose: true });
     return new LorrigoAdapter(credentials.apiKey, credentials.baseUrl || 'https://app.lorrigo.com/api/v2');
   },
+  // Weight discrepancies (GET /billing/disputes). Seen live 2026-12-01: status PENDING (courier billed more, 7-day deadline, Lorrigo holds the
+  // excess in the platform wallet) and NON_DISPUTE (courier weight = declared, nothing owed). Other statuses were not observed yet: anything
+  // that is neither open nor "no dispute" is treated as settled, won when the final weight is back at or below the declared one, else lost.
+  async disputes(credentials) {
+    const adapter = new LorrigoAdapter(credentials.apiKey, credentials.baseUrl || 'https://app.lorrigo.com/api/v2');
+    return (await adapter.weightDisputes()).map(toDispute).filter((d): d is CourierWeightDispute => !!d);
+  },
   // The order list carries the same history as the webhook (as trackingEvents), so one call per 100 orders replaces per-AWB lookups.
   async poll(credentials, wanted) {
     const adapter = new LorrigoAdapter(credentials.apiKey, credentials.baseUrl || 'https://app.lorrigo.com/api/v2');
@@ -86,3 +93,29 @@ export const lorrigo: AggregatorPlugin = {
     parse: (body) => items(body).map(toUpdate).filter((u): u is NormalizedUpdate => !!u),
   },
 };
+
+const grams = (kg: unknown) => { const n = Number(kg); return Number.isFinite(n) && n > 0 ? Math.round(n * 1000) : 0; };
+const paiseOf = (rupees: unknown) => { const n = Number(rupees); return Number.isFinite(n) && n > 0 ? Math.round(n * 100) : 0; };
+const OPEN_STATUS = /^(PENDING|OPEN|RAISED|DISPUTED|UNDER_?REVIEW|IN_?REVIEW|SELLER_?DISPUTED|REOPENED)$/i;
+const NONE_STATUS = /^(NON_?DISPUTE|NO_?DISPUTE|NOT_?APPLICABLE)$/i;
+export function toDispute(raw: Record<string, unknown>): CourierWeightDispute | null {
+  const order = (raw.order ?? {}) as { shipment?: { awb?: unknown } };
+  const awb = typeof order.shipment?.awb === 'string' ? order.shipment.awb : null;
+  const externalId = typeof raw.dispute_id === 'string' ? raw.dispute_id : typeof raw.id === 'string' ? raw.id : null;
+  if (!awb || !externalId) return null;
+  const courierStatus = String(raw.status ?? '').trim();
+  const declaredWeightG = grams(raw.original_weight);
+  const chargedWeightG = grams(raw.final_weight) || grams(raw.courier_charged_weight) || grams(raw.disputed_weight);
+  const settled = !OPEN_STATUS.test(courierStatus) && !NONE_STATUS.test(courierStatus);
+  let state: CourierWeightDispute['state'];
+  if (NONE_STATUS.test(courierStatus)) state = 'none';
+  else if (!settled) state = chargedWeightG > declaredWeightG ? 'pending' : 'none';
+  else state = chargedWeightG <= declaredWeightG ? 'won' : 'lost';
+  const note = [raw.courier_response, raw.resolution].filter((x) => typeof x === 'string' && x.trim()).join(' / ') || null;
+  return {
+    externalId, awb, state, courierStatus, declaredWeightG, chargedWeightG,
+    courierExtraForwardPaise: paiseOf(raw.forward_excess_amount), courierExtraRtoPaise: paiseOf(raw.rto_excess_amount),
+    raisedAt: typeof raw.dispute_raised_at === 'string' ? raw.dispute_raised_at : null, deadlineAt: typeof raw.deadline_date === 'string' ? raw.deadline_date : null,
+    courierNote: note,
+  };
+}

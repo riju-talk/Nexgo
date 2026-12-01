@@ -27,7 +27,7 @@ const SUITES = {
   readiness: { env: LORRIGO }, orders: { env: LORRIGO }, concurrency: { env: LORRIGO }, reconcile: { env: { ...LORRIGO, RECONCILE_AFTER_SECONDS: '2', BOOKING_STALE_SECONDS: '10', BOOKING_RELEASE_SECONDS: '10', BOOKING_REVIEW_SECONDS: '45' } }, heartbeat: { env: { ...LORRIGO, QUEUES_IN_API: 'false', RECONCILE_AFTER_SECONDS: '2', BOOKING_STALE_SECONDS: '10' } }, tenancy: { env: { ...LORRIGO, TRUST_PROXY: 'true', STORAGE_ENABLED: 'true', AWS_ENDPOINT_URL_S3: 'http://127.0.0.1:9', AWS_REGION: 'auto', AWS_ACCESS_KEY_ID: 'x', AWS_SECRET_ACCESS_KEY: 'x' } },
   speed: { env: LORRIGO }, cancel: { env: LORRIGO }, actions: { env: LORRIGO }, tracking: { env: LORRIGO }, notifications: { env: LORRIGO }, webhooks: { env: { ...LORRIGO, ...SHIPROCKET } },
   shiprocket: { env: SHIPROCKET }, failover: { env: { ...LORRIGO, ...SHIPROCKET } },
-  cod: { env: LORRIGO }, metrics: { env: LORRIGO }, manifests: { env: LORRIGO }, 'states-otp': { env: LORRIGO }, lazy: { env: LORRIGO }, adminLists: { env: LORRIGO, after: 'lazy' }, limits: { env: LORRIGO }, platform: { env: LORRIGO, after: 'cancel' },
+  weight: { env: { ...LORRIGO, WEIGHT_DISPUTE_SYNC_MINUTES: '0' } }, cod: { env: LORRIGO }, metrics: { env: LORRIGO }, manifests: { env: LORRIGO }, 'states-otp': { env: LORRIGO }, lazy: { env: LORRIGO }, adminLists: { env: LORRIGO, after: 'lazy' }, limits: { env: LORRIGO }, platform: { env: LORRIGO, after: 'cancel' },
 };
 const BASE = {
   NODE_ENV: 'development', PORT: '4011', FRONTEND_ORIGIN: 'http://localhost:3021', COOKIE_SECURE: 'false',

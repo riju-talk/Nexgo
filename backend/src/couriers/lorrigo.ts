@@ -257,6 +257,19 @@ export class LorrigoAdapter implements CourierAdapter {
     return out;
   }
 
+  /** Weight disputes the couriers raised on this account (GET /billing/disputes, newest first, 100 per page). Read-only. */
+  async weightDisputes(maxPages = 20): Promise<Record<string, unknown>[]> {
+    const out: Record<string, unknown>[] = [];
+    for (let page = 1; page <= maxPages; page++) {
+      const res = await this.call('GET', `/billing/disputes?page=${page}&limit=100`);
+      const rows = isObj(res) && Array.isArray(res.data) ? res.data.filter(isObj) : [];
+      out.push(...rows);
+      const p = isObj(res) && isObj(res.pagination) ? res.pagination : null;
+      if (!rows.length || !p || Number(p.page ?? page) >= Number(p.totalPages ?? page)) break;
+    }
+    return out;
+  }
+
   /** Finds a Lorrigo order by the reference we sent., and it only lists couriers that serve this lane. */
   private async assertServiceable(lorrigoOrderId: string, courierId: string): Promise<void> {
     const res = await this.call('GET', `/shipments/${encodeURIComponent(lorrigoOrderId)}/rates`);

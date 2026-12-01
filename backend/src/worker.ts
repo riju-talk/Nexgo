@@ -8,6 +8,7 @@ import { startCancelProcessor } from './lib/cancelQueue.js';
 import { startCredentialRefresh } from './couriers/credentials.js';
 import { startTrackingPoll } from './lib/trackingPoll.js';
 import { startShopifyAutoSync } from './lib/shopifyAutoSync.js';
+import { startWeightDisputeSync } from './lib/weightDisputeSync.js';
 import { scanPickupMissed } from './lib/notify.js';
 import { logLowBalances } from './lib/aggregatorBalance.js';
 import { generateDueCycles } from './lib/codCycles.js';
@@ -130,6 +131,7 @@ void tick();
 const stopCredentials = startCredentialRefresh({ error: (o, m) => console.error(m ?? 'aggregator credentials', o) });
 const stopPoll = startTrackingPoll({ error: (o, m) => console.error(m ?? 'tracking poll', o), warn: (o, m) => console.warn(m, o), info: (m) => console.log(m) });
 const stopShopify = startShopifyAutoSync({ error: (o, m) => console.error(m ?? 'shopify auto-sync', o), info: (m) => console.log(m) });
+const stopDisputes = startWeightDisputeSync({ error: (o, m) => console.error(m ?? 'weight dispute sync', o), info: (m) => console.log(m) });
 const stopAssign = startAssignProcessor({ error: (o, m) => console.error(m ?? 'assign queue', o), info: (m) => console.log(m) });
 // COD that has reached D+N is cut into payout cycles every hour (the seller's COD page also does it on open).
 const codTimer = setInterval(() => { void generateDueCycles().catch((e) => console.error('cod cycles failed', e)); }, 60 * 60 * 1000); void generateDueCycles().catch((e) => console.error('cod cycles failed', e));
@@ -140,5 +142,5 @@ const stopHeartbeat = startHeartbeat();
 const ndrTimer = setInterval(() => { void retryDueNdrSyncs().catch((e) => console.error('ndr sync retry failed', e)); }, 60_000);
 console.log('NEXGO worker started');
 
-const shutdown = async () => { clearInterval(interval); stopAssign(); stopCancel(); stopReconciler(); stopHeartbeat(); clearInterval(ndrTimer); clearInterval(pickupTimer); clearInterval(codTimer); stopCredentials(); stopPoll(); stopShopify(); await db.end(); process.exit(0); };
+const shutdown = async () => { clearInterval(interval); stopAssign(); stopCancel(); stopReconciler(); stopHeartbeat(); clearInterval(ndrTimer); clearInterval(pickupTimer); clearInterval(codTimer); stopCredentials(); stopPoll(); stopShopify(); stopDisputes(); await db.end(); process.exit(0); };
 process.on('SIGINT', shutdown); process.on('SIGTERM', shutdown);

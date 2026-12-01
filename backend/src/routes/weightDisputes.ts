@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { withSellerTransaction } from '../db/client.js';
 import { audit } from '../lib/audit.js';
 import { requireSeller } from './seller.js';
+import { alertAdminsOfSellerDispute, debitOnce } from '../lib/weightDisputeSync.js';
 
 const uuid = z.string().uuid();
 
@@ -114,7 +115,7 @@ export async function weightDisputeRoutes(app: FastifyInstance) {
     const disputeId = uuid.parse((request.params as { disputeId: string }).disputeId);
     const input = disputeActionInput.parse(request.body);
 
-    return withSellerTransaction(p.sellerId, async (client) => {
+    const row = await withSellerTransaction(p.sellerId, async (client) => {
       const current = await client.query<{ 
         status: string;
         held_amount_paise: number;
@@ -189,26 +190,8 @@ export async function weightDisputeRoutes(app: FastifyInstance) {
         input.sellerNotes || null,
       ]);
 
-      // If accepted or withdrawn, deduct from wallet
-      if (amountToDeduct > 0) {
-        await client.query(`
-          INSERT INTO wallet_entries (
-            seller_id,
-            entry_type,
-            amount_paise,
-            reference_type,
-            reference_id,
-            idempotency_key,
-            description
-          ) VALUES ($1, 'debit', $2, 'weight_dispute', $3, $4, $5)
-        `, [
-          p.sellerId,
-          amountToDeduct,
-          disputeId,
-          `weight-dispute-${disputeId}`,
-          `Weight dispute ${input.action}: Additional charge for dispute ${disputeId}`,
-        ]);
-      }
+      // Accepted or withdrawn: the extra charge is debited once (same key on every path, so an admin or courier "lost" later cannot debit again).
+      if (amountToDeduct > 0) await debitOnce(client, p.sellerId, disputeId, amountToDeduct, `Weight dispute ${input.action === 'accept' ? 'accepted' : 'withdrawn'}: extra freight charge`);
 
       await audit(client, {
         sellerId: p.sellerId,
@@ -222,6 +205,9 @@ export async function weightDisputeRoutes(app: FastifyInstance) {
 
       return result.rows[0];
     });
+    // NEXGO cannot raise a dispute at the aggregator by API: the admins are told to raise it there before the courier's deadline.
+    if (input.action === 'dispute') void alertAdminsOfSellerDispute(disputeId);
+    return row;
   });
 
   // Bulk action on disputes
@@ -229,7 +215,7 @@ export async function weightDisputeRoutes(app: FastifyInstance) {
     const p = principal(request);
     const input = bulkDisputeInput.parse(request.body);
 
-    return withSellerTransaction(p.sellerId, async (client) => {
+    const outcome = await withSellerTransaction(p.sellerId, async (client) => {
       const results = [];
       let totalAmountDeducted = 0;
 
@@ -267,23 +253,7 @@ export async function weightDisputeRoutes(app: FastifyInstance) {
           `, [newStatus, input.sellerNotes || null, p.userId, disputeId]);
 
           if (amountToDeduct > 0) {
-            await client.query(`
-              INSERT INTO wallet_entries (
-                seller_id,
-                entry_type,
-                amount_paise,
-                reference_type,
-                reference_id,
-                idempotency_key,
-                description
-              ) VALUES ($1, 'debit', $2, 'weight_dispute', $3, $4, $5)
-            `, [
-              p.sellerId,
-              amountToDeduct,
-              disputeId,
-              `weight-dispute-bulk-${disputeId}`,
-              `Bulk weight dispute acceptance: ${disputeId}`,
-            ]);
+            await debitOnce(client, p.sellerId, disputeId, amountToDeduct, 'Weight dispute accepted: extra freight charge');
             totalAmountDeducted += amountToDeduct;
           }
 
@@ -317,6 +287,8 @@ export async function weightDisputeRoutes(app: FastifyInstance) {
         },
       };
     });
+    if (input.action === 'dispute') for (const r of outcome.results) if (r.success) void alertAdminsOfSellerDispute(r.disputeId);
+    return outcome;
   });
 
   // Get dispute statistics

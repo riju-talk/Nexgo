@@ -53,4 +53,22 @@ export type AggregatorPlugin = {
   /** Pull the newest tracking from the aggregator (used when pushes are missing or late). Only for plugins with capabilities.track.
    *  `wanted` = the AWBs we still need news about: the aggregator may read as far back as it takes to find them (newest first). */
   poll?(credentials: Record<string, string>, wanted?: Set<string>): Promise<NormalizedUpdate[]>;
+  /** Weight discrepancies the couriers raised on the platform's account (read-only). Plugins without it are skipped by the dispute sync. */
+  disputes?(credentials: Record<string, string>): Promise<CourierWeightDispute[]>;
+};
+
+/** One courier weight discrepancy, in the aggregator's own terms (weights in grams, money in paise, NEXGO's cost at the aggregator). */
+export type CourierWeightDispute = {
+  externalId: string;            // the aggregator's dispute reference, e.g. LS2627W0001452674
+  awb: string;
+  /** pending = the courier's charge stands until someone disputes it; none = no discrepancy (weights match); won / lost = settled. */
+  state: 'pending' | 'none' | 'won' | 'lost';
+  courierStatus: string;         // the aggregator's own word, kept for the admin
+  declaredWeightG: number;
+  chargedWeightG: number;
+  courierExtraForwardPaise: number;
+  courierExtraRtoPaise: number;
+  raisedAt: string | null;
+  deadlineAt: string | null;
+  courierNote: string | null;
 };
