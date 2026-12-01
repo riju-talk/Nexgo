@@ -340,7 +340,7 @@ export class ShiprocketAdapter implements CourierAdapter {
   }
 }
 
-function platformDomain(): string { try { return new URL(config.FRONTEND_ORIGIN).hostname || 'mynexgo.com'; } catch { return 'mynexgo.com'; } }
+function platformDomain(): string { try { return new URL(config.FRONTEND_ORIGIN).hostname || 'mynexgo.in'; } catch { return 'mynexgo.in'; } }
 function lane(message: string): ShiprocketError { const e = new ShiprocketError(message, 422); e.laneRefusal = true; return e; }
 async function outOfBalance(): Promise<ShiprocketError> {
   console.error('Shiprocket refused a booking for balance: top the wallet up to resume bookings.');

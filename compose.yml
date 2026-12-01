@@ -54,6 +54,7 @@ services:
       args:
         BACKEND_URL: ${BACKEND_URL:-http://backend:4010}
         NEXT_PUBLIC_API_BASE: ${NEXT_PUBLIC_API_BASE:-}
+        NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-https://mynexgo.in}
     environment:
       PORT: "3021"          # .env has PORT=4010 for the API; Next reads PORT too
       HOSTNAME: 0.0.0.0
