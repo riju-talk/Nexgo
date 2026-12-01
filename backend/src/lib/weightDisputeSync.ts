@@ -19,7 +19,9 @@ import { sendMail } from './mailer.js';
  * Re-running is safe: one row per shipment, the courier's reference is remembered, the debit has a fixed idempotency key.
  */
 type Log = { error: (o: unknown, m?: string) => void; info: (m: string) => void };
-export type SyncResult = { read: number; created: number; settled: number; unchanged: number; skipped: number; unmatched: string[] };
+export type SyncResult = { read: number; created: number; settled: number; unchanged: number; skipped: number; unmatched: string[];
+  /** Open courier disputes the SELLER owes nothing for (their rate card has no price for the extra weight): the aggregator holds this from NEXGO's own wallet. */
+  courierOnly: { count: number; paise: number } };
 
 type ShipmentRow = { id: string; seller_id: string; provider_id: string; service_id: string; state: string; booked_at: string; chargeable_weight_g: number; shipping_charge_paise: number; snapshot: { zone?: string; price?: { transportPaise?: number; rtoPaise?: number } } | null };
 
@@ -50,7 +52,7 @@ export async function sellerExtra(client: PoolClient | typeof db, s: ShipmentRow
 const toDay = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' }) : 'soon');
 const rupees = (p: number) => `₹${(p / 100).toFixed(2)}`;
 
-type Outcome = { kind: 'created' | 'settled' | 'unchanged' | 'skipped' | 'unmatched'; note?: Parameters<typeof notify>[1] & { sellerId: string } };
+type Outcome = { kind: 'created' | 'settled' | 'unchanged' | 'skipped' | 'unmatched'; courierOnlyPaise?: number; note?: Parameters<typeof notify>[1] & { sellerId: string } };
 
 /** Applies one courier dispute. Exported for tests. */
 export async function applyCourierDispute(aggregator: string, d: CourierWeightDispute): Promise<Outcome> {
@@ -67,7 +69,7 @@ export async function applyCourierDispute(aggregator: string, d: CourierWeightDi
       const declared = d.declaredWeightG || s.chargeable_weight_g;
       if (!(d.chargedWeightG > declared)) return { kind: 'skipped' };
       const { originalPaise, extraPaise, basis } = await sellerExtra(client, s, d);
-      if (!(extraPaise > 0)) return { kind: 'skipped' }; // heavier but still inside the same slab: nothing more to charge
+      if (!(extraPaise > 0)) return { kind: 'skipped', courierOnlyPaise: d.state === 'pending' ? d.courierExtraForwardPaise + (s.state === 'rto' ? d.courierExtraRtoPaise : 0) : 0 }; // heavier but still inside the same slab: the seller owes nothing; the cost stays with NEXGO
       const inserted = (await client.query<{ id: string }>(
         `INSERT INTO weight_disputes (seller_id, shipment_id, declared_weight_g, billed_weight_g, original_charge_paise, disputed_charge_paise, held_amount_paise,
            raised_at, raised_by_provider, dispute_deadline, status, courier_notes, aggregator, external_ref, courier_status, courier_extra_paise, charge_basis, synced_at)
@@ -116,7 +118,7 @@ const settledNote = (sellerId: string, id: string, outcome: 'won' | 'lost', extr
 
 /** Reads every aggregator that reports disputes and applies them. Notifications go out after each dispute's transaction commits. */
 export async function syncWeightDisputes(log: Log): Promise<SyncResult> {
-  const result: SyncResult = { read: 0, created: 0, settled: 0, unchanged: 0, skipped: 0, unmatched: [] };
+  const result: SyncResult = { read: 0, created: 0, settled: 0, unchanged: 0, skipped: 0, unmatched: [], courierOnly: { count: 0, paise: 0 } };
   for (const plugin of PLUGINS) {
     if (!plugin.disputes || !isConfigured(plugin.id)) continue;
     const list = await plugin.disputes(credentialsFor(plugin.id));
@@ -125,6 +127,7 @@ export async function syncWeightDisputes(log: Log): Promise<SyncResult> {
       try {
         const o = await applyCourierDispute(plugin.id, d);
         if (o.kind === 'unmatched') result.unmatched.push(d.awb); else result[o.kind] += 1;
+        if (o.courierOnlyPaise) { result.courierOnly.count += 1; result.courierOnly.paise += o.courierOnlyPaise; }
         if (o.note) { const { sellerId, ...note } = o.note; await notify(sellerId, note); }
       } catch (error) { log.error(error, `Weight dispute ${d.externalId} (AWB ${d.awb}) could not be applied`); }
     }
@@ -137,7 +140,7 @@ export function startWeightDisputeSync(log: Log) {
   let running = false;
   const tick = async () => {
     if (running) return; running = true;
-    try { const r = await syncWeightDisputes(log); if (r.created || r.settled) log.info(`Weight disputes: ${r.created} new, ${r.settled} settled (${r.read} read, ${r.unmatched.length} not ours)`); }
+    try { const r = await syncWeightDisputes(log); if (r.created || r.settled || r.courierOnly.count) log.info(`Weight disputes: ${r.created} new, ${r.settled} settled (${r.read} read, ${r.unmatched.length} not ours)${r.courierOnly.count ? `; ${r.courierOnly.count} cost NEXGO ${(r.courierOnly.paise / 100).toFixed(2)} (sellers owe nothing)` : ''}`); }
     catch (error) { log.error(error, 'Weight dispute sync failed'); }
     finally { running = false; }
   };

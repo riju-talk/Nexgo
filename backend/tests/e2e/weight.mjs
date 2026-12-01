@@ -27,21 +27,23 @@ const sellerId = (await db.query('SELECT m.seller_id FROM seller_memberships m J
 const wh = await seller('POST', '/v1/warehouses', { name: 'Main', warehouseType: 'primary', contactName: 'Owner', phone: '9876543210', addressLine1: '5 Test Lane', city: 'Mumbai', state: 'Maharashtra', pincode: '400001' });
 await db.query("UPDATE courier_providers SET aggregator = 'lorrigo' WHERE code = 'delhivery' AND aggregator IS NULL");
 const prov = (await db.query("SELECT cp.id AS pid, cs.id AS sid FROM courier_providers cp JOIN courier_services cs ON cs.provider_id = cp.id WHERE cp.aggregator = 'lorrigo' LIMIT 1")).rows[0];
+const flat = (await db.query("INSERT INTO courier_services (provider_id, code, display_name, service_type, service_provider) VALUES ($1, 'wt-flat-' || floor(random()*1e9)::text, 'Flat 250 gms', 'surface', 'Lorrigo') RETURNING id", [prov.pid])).rows[0].id;
 const noRate = (await db.query("INSERT INTO courier_services (provider_id, code, display_name, service_type, service_provider) VALUES ($1, 'wt-norate-' || floor(random()*1e9)::text, 'No rate row', 'surface', 'Lorrigo') RETURNING id", [prov.pid])).rows[0].id;
 // Rate card: 500 g base Rs 40, every further 500 g Rs 30; return leg base Rs 35, every further 500 g Rs 25. A second slab from 2 kg must not be used below 2 kg.
 const card = (await db.query("INSERT INTO rate_cards (seller_id, name, state, effective_from) VALUES ($1, 'Weight test', 'active', now() - interval '1 day') RETURNING id", [sellerId])).rows[0].id;
 await db.query(`INSERT INTO rate_card_rates (rate_card_id, service_id, zone_code, min_weight_g, base_weight_g, base_price_paise, additional_weight_g, additional_price_paise, rto_base_price_paise, rto_additional_price_paise)
   VALUES ($1,$2,'within_city',0,500,4000,500,3000,3500,2500), ($1,$2,'within_city',2000,2000,99900,500,99900,99900,99900)`, [card, prov.sid]);
+await db.query(`INSERT INTO rate_card_rates (rate_card_id, service_id, zone_code, min_weight_g, base_weight_g, base_price_paise, additional_weight_g, additional_price_paise) VALUES ($1,$2,'within_city',0,250,5500,250,0)`, [card, flat]);
 const snap = { zone: 'within_city', price: { transportPaise: 4000, rtoPaise: 7500 } }; // what booking charged at 500 g: forward Rs 40, forward + return Rs 75
 const stamp = Date.now().toString().slice(-6); let n = 0;
-const ship = async (state, serviceId = prov.sid) => {
+const ship = async (state, serviceId = prov.sid, snapshot = snap) => {
   n += 1; const ord = await seller('POST', '/v1/orders', { warehouseId: wh.j.id, orderNumber: `WT${stamp}${n}`, paymentMode: 'prepaid', customer: { fullName: 'Buyer', phone: '9876543210', addressLine1: '12 Road', city: 'Mumbai', state: 'Maharashtra', pincode: '400002' }, items: [{ sku: 'S', name: 'Item', quantity: 1, unitPricePaise: 50000, weightG: 500 }], package: { weightG: 500, lengthMm: 100, widthMm: 100, heightMm: 100 } });
   const awb = `WT${stamp}${n}`;
   const id = (await db.query(`INSERT INTO shipments (seller_id,order_id,provider_id,service_id,awb,provider_shipment_id,chargeable_weight_g,shipping_charge_paise,quote_snapshot,idempotency_key,destination_pincode,destination_city,state,booked_at)
-    VALUES ($1,$2,$3,$4,$5,$6,500,4000,$7,$8,'400002','Mumbai',$9::shipment_state,now() - interval '2 hours') RETURNING id`, [sellerId, ord.j.id, prov.pid, serviceId, awb, 'ps' + awb, JSON.stringify(snap), `wt-key-${awb}-padding-padding`, state])).rows[0].id;
+    VALUES ($1,$2,$3,$4,$5,$6,500,4000,$7,$8,'400002','Mumbai',$9::shipment_state,now() - interval '2 hours') RETURNING id`, [sellerId, ord.j.id, prov.pid, serviceId, awb, 'ps' + awb, JSON.stringify(snapshot), `wt-key-${awb}-padding-padding`, state])).rows[0].id;
   return { id, awb };
 };
-const A = await ship('delivered'); const B = await ship('rto'); const C = await ship('delivered'); const E = await ship('delivered', noRate);
+const A = await ship('delivered'); const F = await ship('delivered', flat, { zone: 'within_city', price: { transportPaise: 5500, rtoPaise: 11000 } }); const B = await ship('rto'); const C = await ship('delivered'); const E = await ship('delivered', noRate);
 
 // ---- admin session
 const admin = client();
@@ -60,9 +62,11 @@ disputes = [
   dispute('LSW-C', C.awb, 'NON_DISPUTE', 0.5, 0.5),             // weights match: nothing
   dispute('LSW-D', 'NOT-A-NEXGO-AWB', 'PENDING', 0.5, 1, 50),   // another account's parcel: not ours
   dispute('LSW-E', E.awb, 'PENDING', 0.5, 1, 97.35),            // no rate row for this courier: the courier's amount is used, and marked so
+  dispute('LSW-F', F.awb, 'PENDING', 0.25, 1, 97.35),           // flat price, Rs 0 per extra weight: the seller owes nothing, the courier still holds Rs 97.35 from NEXGO
 ];
 let r = await sync();
-T('Sync reads 5 courier disputes: 3 new, 1 skipped, 1 not ours', r.s === 200 && r.j.read === 5 && r.j.created === 3 && r.j.skipped === 1 && r.j.unmatched === 1, JSON.stringify(r.j));
+T('Sync reads 6 courier disputes: 3 new, 2 skipped, 1 not ours', r.s === 200 && r.j.read === 6 && r.j.created === 3 && r.j.skipped === 2 && r.j.unmatched === 1, JSON.stringify(r.j));
+T('The flat-priced one is reported as a NEXGO cost: 1 dispute, Rs 97.35, and no seller dispute exists for it', r.j.courierOnlyCount === 1 && r.j.courierOnlyPaise === 9735 && !(await row(F)), JSON.stringify({ n: r.j.courierOnlyCount, paise: r.j.courierOnlyPaise }));
 let a = await row(A); let b = await row(B); const e = await row(E);
 T('A: open, 500 g -> 1000 g, seller extra Rs 30 from the rate card (courier holds Rs 97.35)', a?.status === 'open' && a.d === 500 && a.b === 1000 && a.extra === 3000 && a.basis === 'rate_card' && a.courier === 9735 && a.external_ref === 'LSW-A', JSON.stringify(a));
 T('B (returned): forward Rs 60 + return leg Rs 50 = Rs 110', b?.extra === 11000 && b.basis === 'rate_card', JSON.stringify(b));
