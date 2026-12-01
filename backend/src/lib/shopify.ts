@@ -187,12 +187,22 @@ export async function importOrder(ch: Channel, node: Node): Promise<ImportResult
   }).catch((e): ImportResult => { if ((e as { code?: string }).code === '23505') return 'exists'; throw e; }); // a parallel delivery of the same order won the race
 }
 
+// A store's order webhooks point at the domain the app had when it was connected. After a domain change they would keep going to the old one,
+// so every sync (manual "Sync now" and the worker's auto-sync) re-registers them at the current domain once per process. Shopify keeps topic +
+// address unique, so this is a no-op when nothing changed; subscriptions to a dead old address are dropped by Shopify after failed deliveries.
+const webhooksAt = new Map<string, string>();
+async function ensureWebhooks(ch: Channel) {
+  const base = publicBase(); if (webhooksAt.get(ch.id) === base) return;
+  try { const r = await registerWebhooks(shopOf(ch), ch.token); if (!('problems' in r) || !r.problems?.length) webhooksAt.set(ch.id, base); }
+  catch (e) { console.warn(`Shopify webhook re-registration for ${shopOf(ch)} failed: ${(e as Error).message}`); }
+}
 // Pulls orders oldest-update-first (60 days on the first sync, then everything updated since the last run).
 // A sync that stops early (page budget or the serverless time limit) must not skip what it never reached: the cursor then only advances
 // to the last order actually processed, and the next run carries on from there. Imports are idempotent, so overlap is harmless.
 export type SyncTally = { created: number; exists: number; cancelled: number; skipped: number; failed: number; complete: boolean; firstError?: string };
 export async function syncChannel(channelId: string, maxPages = 8, budgetMs = 20_000): Promise<SyncTally> {
   const ch = await loadChannel(channelId); if (!ch) throw new ShopifyError('This store is not authorised yet. Reconnect it with Shopify.', 'auth');
+  await ensureWebhooks(ch);
   const startedAt = new Date().toISOString(); const deadline = Date.now() + budgetMs;
   const since = (await db.query<{ sync_cursor: string | null }>('SELECT sync_cursor FROM channel_connections WHERE id=$1', [channelId])).rows[0]?.sync_cursor ?? new Date(Date.now() - 60 * 86_400_000).toISOString();
   const tally: SyncTally = { created: 0, exists: 0, cancelled: 0, skipped: 0, failed: 0, complete: false }; let after: string | null = null; let lastUpdatedAt = since;

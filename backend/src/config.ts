@@ -26,6 +26,7 @@ const schema = z.object({
   ASSIGN_PROBE_SECONDS: z.coerce.number().int().min(1).max(3600).default(60), // while every aggregator refuses bookings, ONE order is tried this often (it finds out when they accept again)
   AGGREGATOR_LOW_BALANCE: z.coerce.number().min(0).default(3000), // rupees: below this an admin is warned that the courier network wallet needs a top-up
   TRACKING_POLL_MINUTES: z.coerce.number().int().min(0).max(240).default(10),
+  SHOPIFY_SYNC_MINUTES: z.coerce.number().int().min(0).max(1440).default(15), // worker pulls new/changed Shopify orders of every connected store (catches orders whose webhook was missed); 0 = off
   TRACKING_POLL_BATCH: z.coerce.number().int().min(10).max(5000).default(200), // aggregators that can only be asked per AWB (Shiprocket): parcels asked per round; a bigger fleet is covered over several rounds
   // Background courier assignment (lib/assignQueue.ts): bookings in flight per process, and per seller.
   ASSIGN_WORKERS: z.coerce.number().int().min(1).max(128).default(64),
@@ -108,7 +109,7 @@ const schema = z.object({
   SMTP_SECURE: bool(false), // true = implicit TLS (port 465); false = STARTTLS when the server offers it
   SMTP_USER: z.string().optional(),
   SMTP_PASSWORD: z.string().optional(),
-  MAIL_FROM: z.string().default('NEXGO <no-reply@mynexgo.com>'),
+  MAIL_FROM: z.string().default('NEXGO <no-reply@mynexgo.in>'),
 
   // --- Operations ---
   // Swagger UI / openapi.json. Off in production unless you really want the route table public.
