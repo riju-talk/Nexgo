@@ -76,10 +76,13 @@ T('Counts add up: queued + not queued = asked', q.j.queued + q.j.notQueued.lengt
 
 // 4. the worker is killed in the middle of a batch
 await db.query("UPDATE assign_batch_items SET started_at = now() WHERE state = 'running'");
-fake.mode.latencyMs = 900;
+// Slow courier (4 s per call) and the kill is triggered by bookings that have STARTED for these orders (rows written before the courier call),
+// not by a cumulative count of finished calls: that count included earlier sections and fired when the last calls were already landing,
+// so on a slow taskkill all 10 sometimes finished first.
+fake.mode.latencyMs = 4000;
 const mid = await mk(10);
 q = await call('POST', '/v1/shipments/assign-batch', { orderIds: mid });
-await until(async () => (fake.stats.calls['POST /shipments'] || 0) >= 8, 30000);
+await until(async () => Number((await db.query('SELECT count(*) AS n FROM booking_attempts WHERE order_id = ANY($1::uuid[])', [mid])).rows[0].n) >= 5, 30000);
 await killWorker();
 fake.mode.latencyMs = 60;
 const partial = await booked(mid);
