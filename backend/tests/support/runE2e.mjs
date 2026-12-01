@@ -27,7 +27,8 @@ const SUITES = {
   readiness: { env: LORRIGO }, orders: { env: LORRIGO }, concurrency: { env: LORRIGO }, reconcile: { env: { ...LORRIGO, RECONCILE_AFTER_SECONDS: '2', BOOKING_STALE_SECONDS: '10', BOOKING_RELEASE_SECONDS: '10', BOOKING_REVIEW_SECONDS: '45' } }, heartbeat: { env: { ...LORRIGO, QUEUES_IN_API: 'false', RECONCILE_AFTER_SECONDS: '2', BOOKING_STALE_SECONDS: '10' } }, tenancy: { env: { ...LORRIGO, TRUST_PROXY: 'true', STORAGE_ENABLED: 'true', AWS_ENDPOINT_URL_S3: 'http://127.0.0.1:9', AWS_REGION: 'auto', AWS_ACCESS_KEY_ID: 'x', AWS_SECRET_ACCESS_KEY: 'x' } },
   speed: { env: LORRIGO }, cancel: { env: LORRIGO }, actions: { env: LORRIGO }, tracking: { env: LORRIGO }, notifications: { env: LORRIGO }, webhooks: { env: { ...LORRIGO, ...SHIPROCKET } },
   shiprocket: { env: SHIPROCKET }, failover: { env: { ...LORRIGO, ...SHIPROCKET } },
-  weight: { env: { ...LORRIGO, WEIGHT_DISPUTE_SYNC_MINUTES: '0' } }, cod: { env: LORRIGO }, metrics: { env: LORRIGO }, manifests: { env: LORRIGO }, 'states-otp': { env: LORRIGO }, lazy: { env: LORRIGO }, adminLists: { env: LORRIGO, after: 'lazy' }, limits: { env: LORRIGO }, platform: { env: LORRIGO, after: 'cancel' },
+  weight: { env: { ...LORRIGO, WEIGHT_DISPUTE_SYNC_MINUTES: '0' } },
+  shopify: { env: { SHOPIFY_CLIENT_ID: 'new-app-id', SHOPIFY_CLIENT_SECRET: 'new-app-secret-0123456789', SHOPIFY_PREVIOUS_CLIENT_ID: 'old-app-id', SHOPIFY_PREVIOUS_CLIENT_SECRET: 'old-app-secret-0123456789', SHOPIFY_TEST_BASE: 'http://127.0.0.1:4566' } }, cod: { env: LORRIGO }, metrics: { env: LORRIGO }, manifests: { env: LORRIGO }, 'states-otp': { env: LORRIGO }, lazy: { env: LORRIGO }, adminLists: { env: LORRIGO, after: 'lazy' }, limits: { env: LORRIGO }, platform: { env: LORRIGO, after: 'cancel' },
 };
 const BASE = {
   NODE_ENV: 'development', PORT: '4011', FRONTEND_ORIGIN: 'http://localhost:3021', COOKIE_SECURE: 'false',
@@ -35,7 +36,7 @@ const BASE = {
   // Everything that could reach the outside world, set to something that cannot.
   LORRIGO_API_KEY: '', LORRIGO_BASE_URL: 'http://127.0.0.1:9', LORRIGO_WEBHOOK_TOKEN: 'hooktoken-hooktoken-1234',
   SHIPROCKET_EMAIL: '', SHIPROCKET_PASSWORD: '', SHIPROCKET_BASE_URL: 'http://127.0.0.1:9', SHIPROCKET_WEBHOOK_TOKEN: 'srhook-srhook-srhook-1234',
-  RAZORPAY_KEY_ID: '', RAZORPAY_KEY_SECRET: '', SHOPIFY_CLIENT_ID: '', SHOPIFY_CLIENT_SECRET: '', STORAGE_ENABLED: 'false', AWS_ACCESS_KEY_ID: '', AWS_SECRET_ACCESS_KEY: '',
+  RAZORPAY_KEY_ID: '', RAZORPAY_KEY_SECRET: '', SHOPIFY_CLIENT_ID: '', SHOPIFY_CLIENT_SECRET: '', SHOPIFY_PREVIOUS_CLIENT_ID: '', SHOPIFY_PREVIOUS_CLIENT_SECRET: '', SHOPIFY_TEST_BASE: '', SHOPIFY_SYNC_MINUTES: '0', STORAGE_ENABLED: 'false', AWS_ACCESS_KEY_ID: '', AWS_SECRET_ACCESS_KEY: '',
   SMTP_HOST: '127.0.0.1', SMTP_PORT: '9', SMTP_USER: '', SMTP_PASSWORD: '', MASTER_OTP_EMAIL: '', MASTER_OTP_CODE: '', ADMIN_API_SECRET: '', DEV_SUPERADMIN_EMAIL: '', DEV_SUPERADMIN_PASSWORD: '',
   TRACKING_POLL_MINUTES: '0', ASSIGN_PAUSE_RETRY_SECONDS: '2', ASSIGN_PROBE_SECONDS: '4',
 };

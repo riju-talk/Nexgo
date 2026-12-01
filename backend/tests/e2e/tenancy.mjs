@@ -21,7 +21,7 @@ const client = () => {
     const r = await fetch(API + p, { method: m, redirect: 'manual', headers: { 'x-forwarded-for': addr(), ...(b !== undefined ? { 'content-type': 'application/json' } : {}), 'Idempotency-Key': `ten-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`, ...(jar ? { cookie: jar } : {}), ...(m !== 'GET' && csrf ? { 'x-csrf-token': csrf } : {}) }, body: b !== undefined ? JSON.stringify(b) : undefined });
     if (p.startsWith('/v1/auth/')) { const sc = r.headers.getSetCookie?.() ?? []; if (sc.length) { const kv = Object.fromEntries(jar.split('; ').filter(Boolean).map((x) => x.split(/=(.*)/s).slice(0, 2))); for (const c of sc) { const [k, v] = c.split(';')[0].split(/=(.*)/s); kv[k] = v; } jar = Object.entries(kv).map(([k, v]) => `${k}=${v}`).join('; '); csrf = decodeURIComponent(kv.nx_csrf || ''); } }
     const text = await r.text(); let j = null; try { j = JSON.parse(text); } catch { /* not json */ }
-    return { s: r.status, j, text };
+    return { s: r.status, j, text, location: r.headers.get('location') || '' };
   };
 };
 const A = client(); const B = client(); const nobody = client();
@@ -209,7 +209,7 @@ T('Nothing was asked of the courier on behalf of A', !(fake.stats.calls['POST /s
 // ---------------------------------------------------------------- 4. nobody, and a seller on the admin side
 // Public by design, checked for what they say instead: the Shopify install link (sends a visitor to the login page), accepting an e-mailed invitation (its token is the
 // key), and the impersonation banner (says only whether THIS browser is impersonating).
-const BY_DESIGN = { 'GET /v1/channels/shopify/install': (x) => x.s === 302, 'POST /v1/team/invitations/accept': (x) => x.s === 400 || x.s === 404, 'GET /v1/impersonation': (x) => x.s === 200 && x.text === '{"active":false}', 'POST /v1/impersonation/exit': (x) => x.s === 409 };
+const BY_DESIGN = { 'GET /v1/channels/shopify/install': (x) => x.s === 302, 'GET /v1/channels/shopify/launch': (x) => x.s === 302 && /shopify=error/.test(x.location || ''), 'POST /v1/team/invitations/accept': (x) => x.s === 400 || x.s === 404, 'GET /v1/impersonation': (x) => x.s === 200 && x.text === '{"active":false}', 'POST /v1/impersonation/exit': (x) => x.s === 409 };
 for (const r of seller) { const x = await nobody(r.m, r.path.includes('{') ? fill(r.path, allIds[0]) : r.path, r.m === 'GET' ? undefined : mega()); const fine = BY_DESIGN[`${r.m} ${r.path}`]; if (fine ? !fine(x) : ![401, 403].includes(x.s)) bad.anon.push(`${r.m} ${r.path}: ${x.s}`); if (leaks(x.text).length) bad.anon.push(`${r.m} ${r.path} leaks`); }
 T(`Without a session every one of the ${seller.length} seller routes answers 401 / 403`, bad.anon.length === 0, bad.anon.slice(0, 8).join(' | '));
 for (const r of admin) for (const [who, c] of [['seller', B], ['nobody', nobody]]) { const x = await c(r.m, r.path.includes('{') ? fill(r.path, r.path.includes('sellers') ? a.id : allIds[0]) : r.path, r.m === 'GET' ? undefined : mega()); if (![401, 403].includes(x.s)) bad.admin.push(`${who} ${r.m} ${r.path}: ${x.s}`); }

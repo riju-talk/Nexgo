@@ -56,6 +56,20 @@ function Field({ label, required, value, onChange, type = 'text', placeholder })
   );
 }
 
+// A merchant who installed NEXGO from the Shopify App Store lands on sign-in with ?shopify_install=<shop>.myshopify.com. After signing in or
+// signing up the connection continues by itself. Only a valid .myshopify.com address is accepted, so this cannot redirect anywhere else.
+function pendingShopifyInstall() {
+  if (typeof window === 'undefined') return null;
+  const valid = (v) => /^[a-z0-9][a-z0-9-]*\.myshopify\.com$/.test(v || '');
+  const fromUrl = (new URLSearchParams(window.location.search).get('shopify_install') || '').trim().toLowerCase();
+  // kept for the tab, so switching between sign-in and sign-up (which drops the query string) does not lose it
+  try { if (valid(fromUrl)) window.sessionStorage.setItem('nx-shopify-install', fromUrl); } catch { /* storage blocked */ }
+  let kept = null; try { kept = window.sessionStorage.getItem('nx-shopify-install'); } catch { /* storage blocked */ }
+  return valid(fromUrl) ? fromUrl : valid(kept) ? kept : null;
+}
+// eslint-disable-next-line @next/next/no-location-assign-relative-destination -- /v1/* is the API (it redirects the browser to Shopify), not a Next.js page
+const continueShopifyInstall = () => { const shop = pendingShopifyInstall(); if (!shop) return false; try { window.sessionStorage.removeItem('nx-shopify-install'); } catch { /* storage blocked */ } window.location.assign(`/v1/channels/shopify/install?shop=${encodeURIComponent(shop)}`); return true; };
+
 export default function AuthScreen({ mode: requestedMode }) {
   const { vw, nav, showToast } = useAppState();
   const mobile = vw <= MOBILE_BREAK;
@@ -65,7 +79,10 @@ export default function AuthScreen({ mode: requestedMode }) {
   const [notice, setNotice] = useState(() => {
     if (typeof window === 'undefined') return '';
     const reason = new URLSearchParams(window.location.search).get('reason');
-    return reason === 'expired' ? 'Your session ended. Please sign in again.' : reason === 'idle' ? 'You were signed out after a period of inactivity.' : '';
+    if (reason === 'expired') return 'Your session ended. Please sign in again.';
+    if (reason === 'idle') return 'You were signed out after a period of inactivity.';
+    const shop = pendingShopifyInstall(); // also remembers the shop for this tab right away
+    return shop ? `Sign in or create your NEXGO account to finish connecting ${shop}.` : '';
   });
   // /reset-password opened without the e-mailed token has nothing to reset: ask for the e-mail address instead.
   const [hasResetToken] = useState(() => typeof window !== 'undefined' && !!new URLSearchParams(window.location.search).get('token'));
@@ -93,6 +110,7 @@ export default function AuthScreen({ mode: requestedMode }) {
         if (form.password !== form.confirmPassword) throw new Error('Passwords do not match');
         await apiFetch('/v1/auth/signup', { method: 'POST', body: { fullName: form.fullName, email: form.email, password: form.password } });
         showToast(`Welcome ${form.fullName.trim()}! Your account is ready.`);
+        if (continueShopifyInstall()) return;
         nav('dashboard'); return;
       }
       if (mode === 'forgot') { await apiFetch('/v1/auth/forgot-password', { method: 'POST', body: { email: form.email } }); showToast(`If ${form.email.trim()} is registered, a reset link is on its way. Open it from your email to choose a new password.`); return; }
@@ -106,6 +124,7 @@ export default function AuthScreen({ mode: requestedMode }) {
         if (new URLSearchParams(window.location.search).get('admin') === '1') { nav('a-login'); return; }
         nav('login'); return;
       }
+      if (continueShopifyInstall()) return;
       nav('dashboard');
     } catch (error) {
       const code = error instanceof ApiError ? error.message : '';

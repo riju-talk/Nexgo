@@ -4,8 +4,7 @@ import { z } from 'zod';
 import { config } from '../config.js';
 import { db, withSellerTransaction } from '../db/client.js';
 import { audit } from '../lib/audit.js';
-import { encryptSecret } from '../lib/crypto.js';
-import { ShopifyError, exchangeCode, fetchOrder, importOrder, loadChannel, normalizeShop, readState, redirectUri, registerWebhooks, shopOf, shopifyReady, signState, syncChannel, validOauthHmac, validWebhookHmac } from '../lib/shopify.js';
+import { ShopifyError, encodeCredentials, exchangeCode, fetchOrder, importOrder, loadChannel, normalizeShop, readState, redirectUri, registerWebhooks, shopOf, shopifyReady, signState, syncChannel, validOauthHmac, validWebhookHmac } from '../lib/shopify.js';
 import { requireSeller } from './seller.js';
 
 const NONCE_COOKIE = 'nx_shopify_nonce';
@@ -25,6 +24,22 @@ async function sellerOrRedirect(request: FastifyRequest, reply: FastifyReply) {
 }
 
 export async function shopifyRoutes(app: FastifyInstance) {
+  // App URL of the Shopify app (application_url in shopify.app.toml). Shopify opens it with ?shop=&hmac=&host=&timestamp= when a merchant
+  // installs NEXGO from the App Store or opens it from their admin. A signed-in seller goes straight to the connection (OAuth); anyone else
+  // signs in or signs up first and the connection continues by itself (AuthScreen reads shopify_install). Signed by Shopify, so nobody can
+  // send a merchant here with a made-up shop.
+  app.get('/v1/channels/shopify/launch', async (request, reply) => {
+    const q = request.query as Record<string, string>;
+    const shop = normalizeShop(q.shop ?? '');
+    if (!shopifyReady()) return back(reply, 'error', 'Shopify is not configured on this server yet. Please contact support.');
+    if (!shop || !validOauthHmac(q)) return back(reply, 'error', 'This link did not come from Shopify. Open NEXGO from your Shopify admin, or connect your store from Channels.');
+    try { await requireSeller(request); }
+    catch { return reply.redirect(`${config.FRONTEND_ORIGIN}/login?shopify_install=${encodeURIComponent(shop)}`); }
+    const already = await db.query("SELECT 1 FROM channel_connections WHERE seller_id=$1 AND provider='shopify' AND lower(store_url)=$2 AND state='connected' AND encrypted_credentials IS NOT NULL", [request.principal!.sellerId, `https://${shop}`]);
+    if (already.rowCount) return back(reply, 'connected');
+    return reply.redirect(`/v1/channels/shopify/install?shop=${encodeURIComponent(shop)}`);
+  });
+
   // Step 1: the seller types their shop domain; we send the browser to Shopify's consent screen.
   app.get('/v1/channels/shopify/install', { preHandler: sellerOrRedirect }, async (request, reply) => {
     if (!shopifyReady()) return back(reply, 'error', 'Shopify is not configured on this server yet. Please contact support.');
@@ -51,7 +66,7 @@ export async function shopifyRoutes(app: FastifyInstance) {
       return done.rowCount ? back(reply, 'connected') : back(reply, 'error', 'The Shopify request could not be verified, or it expired. Start the connection again.');
     }
     try {
-      const token = await exchangeCode(shop, q.code); const enc = encryptSecret(token);
+      const creds = await exchangeCode(shop, q.code); const token = creds.accessToken; const enc = encodeCredentials(creds);
       const channelId = await withSellerTransaction(x.sellerId, async (c) => {
         await c.query("DELETE FROM channel_connections WHERE seller_id=$1 AND provider='shopify' AND lower(store_url)=$2 AND encrypted_credentials IS NULL", [x.sellerId, `https://${shop}`]);
         const row = await c.query<{ id: string }>(`INSERT INTO channel_connections (seller_id,provider,display_name,store_url,state,encrypted_credentials,key_reference) VALUES ($1,'shopify',$2,$3,'connected',$4,$5)

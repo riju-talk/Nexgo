@@ -68,6 +68,10 @@ const schema = z.object({
   COURIER_WEBHOOK_SECRET: z.string().min(32).optional(),
   SHOPIFY_CLIENT_ID: z.string().optional(),
   SHOPIFY_CLIENT_SECRET: z.string().optional(),
+  // Switching apps (e.g. the custom app -> the public app): put the OLD app's keys here. Stores connected through it keep working
+  // (their webhooks are verified and their tokens refreshed with the old keys) until they reconnect through the new app.
+  SHOPIFY_PREVIOUS_CLIENT_ID: z.string().optional(),
+  SHOPIFY_PREVIOUS_CLIENT_SECRET: z.string().optional(),
   SHOPIFY_API_VERSION: z.string().default('2026-10'),
   SHOPIFY_SCOPES: z.string().default('read_orders,write_orders,read_customers,read_products,read_locations,read_fulfillments,write_fulfillments,read_merchant_managed_fulfillment_orders,write_merchant_managed_fulfillment_orders,read_assigned_fulfillment_orders,write_assigned_fulfillment_orders,read_third_party_fulfillment_orders,write_third_party_fulfillment_orders'),
   // Public origin Shopify calls back (OAuth redirect + webhooks). Defaults to the frontend origin, which proxies /v1/*.

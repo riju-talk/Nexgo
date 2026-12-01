@@ -1,0 +1,94 @@
+// Shopify public-app readiness against a fake Shopify (SHOPIFY_TEST_BASE, development only):
+//  - App Store launch URL (signed by Shopify) -> sign-in -> OAuth; unsigned launches are refused;
+//  - the code exchange asks for an EXPIRING offline token (expiring=1, form-encoded) and keeps the refresh token;
+//  - tokens refresh before they expire, the rotated refresh token is the one used next, and parallel use never sends a stale one;
+//  - webhooks signed with the previous app's secret still count during an app switch; a refused refresh asks for reconnection.
+// Run through the runner: npm run test:e2e shopify
+import http from 'node:http';
+import { createHmac } from 'node:crypto';
+import { createRequire } from 'node:module';
+const require = createRequire(new URL('../../package.json', import.meta.url));
+const pg = require('pg');
+const API = 'http://127.0.0.1:4011';
+const NEW_SECRET = 'new-app-secret-0123456789'; const OLD_SECRET = 'old-app-secret-0123456789';
+const SHOP = 'nx-test-store.myshopify.com';
+const db = new pg.Client({ connectionString: (process.env.E2E_DATABASE_URL || 'postgresql://nx@127.0.0.1:5544/nxd') }); await db.connect();
+const out = []; const T = (n, ok, d = '') => out.push((ok ? 'PASS ' : 'FAIL ') + n + (d ? ' - ' + d : ''));
+
+// ---- fake Shopify: token endpoint (code + refresh grant with rotation) and a minimal Admin GraphQL
+const fake = { codeForms: [], refreshes: 0, staleRefreshes: 0, refuse: false, current: null, n: 1, tokensSeen: [], life: 60 };
+const readBody = (req) => new Promise((r) => { let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => r(b)); });
+const server = http.createServer(async (req, res) => {
+  const body = await readBody(req); const send = (code, j) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(j)); };
+  if (req.method === 'POST' && req.url === '/admin/oauth/access_token') {
+    const form = Object.fromEntries(new URLSearchParams(body)); form.contentType = req.headers['content-type'];
+    const issue = () => { fake.n += 1; fake.current = `rt-${fake.n}`; return send(200, { access_token: `at-${fake.n}`, scope: 'read_orders', expires_in: fake.life, refresh_token: fake.current, refresh_token_expires_in: 7776000 }); };
+    if (form.code) { fake.codeForms.push(form); return issue(); }
+    if (form.grant_type === 'refresh_token') {
+      fake.refreshes += 1;
+      if (fake.refuse) return send(401, { error: 'invalid_request', error_description: 'This request requires an active refresh_token' });
+      if (form.refresh_token !== fake.current) { fake.staleRefreshes += 1; return send(401, { error: 'invalid_request' }); }
+      return issue();
+    }
+    return send(400, {});
+  }
+  if (req.method === 'POST' && req.url.includes('/graphql.json')) {
+    fake.tokensSeen.push(req.headers['x-shopify-access-token']);
+    if (body.includes('webhookSubscriptionCreate')) return send(200, { data: { webhookSubscriptionCreate: { userErrors: [] } } });
+    return send(200, { data: { orders: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] } } });
+  }
+  send(404, {});
+}).listen(4566);
+
+// ---- a browser-like client that does NOT follow redirects (they go to Shopify / the frontend)
+const client = () => { let jar = '', csrf = ''; return async (m, p, b, extra = {}) => { const r = await fetch(API + p, { method: m, redirect: 'manual', headers: { ...(b ? { 'content-type': 'application/json' } : {}), ...(jar ? { cookie: jar } : {}), ...(m !== 'GET' && csrf ? { 'x-csrf-token': csrf } : {}), ...extra }, body: b ? JSON.stringify(b) : undefined }); const sc = r.headers.getSetCookie?.() ?? []; if (sc.length) { const kv = Object.fromEntries(jar.split('; ').filter(Boolean).map((x) => x.split(/=(.*)/s).slice(0, 2))); for (const c of sc) { const [k, v] = c.split(';')[0].split(/=(.*)/s); kv[k] = v; } jar = Object.entries(kv).map(([k, v]) => `${k}=${v}`).join('; '); csrf = decodeURIComponent(kv.nx_csrf || ''); } let j = null; try { j = await r.json(); } catch { /* redirect or empty */ } return { s: r.status, j, loc: r.headers.get('location') || '' }; }; };
+const signQuery = (q, secret = NEW_SECRET) => { const msg = Object.keys(q).sort().map((k) => `${k}=${q[k]}`).join('&'); return new URLSearchParams({ ...q, hmac: createHmac('sha256', secret).update(msg).digest('hex') }).toString(); };
+const launchQuery = (secret) => signQuery({ host: 'YWRtaW4uc2hvcGlmeS5jb20vc3RvcmUvbngtdGVzdA', shop: SHOP, timestamp: String(Math.floor(Date.now() / 1000)) }, secret);
+
+// 1. App Store launch
+const anon = client();
+let r = await anon('GET', `/v1/channels/shopify/launch?${launchQuery(OLD_SECRET)}`);
+T('A launch not signed by the current app is refused', r.s === 302 && /shopify=error/.test(r.loc), r.loc);
+r = await anon('GET', `/v1/channels/shopify/launch?${launchQuery()}`);
+T('A signed launch without a NEXGO session goes to sign-in, carrying the shop', r.s === 302 && r.loc.endsWith(`/login?shopify_install=${encodeURIComponent(SHOP)}`), r.loc);
+
+const seller = client(); const email = `shop${Date.now()}@example.com`;
+await seller('POST', '/v1/auth/signup', { fullName: 'Shop Tester', email, password: 'Str0ng-Passw0rd!x', businessName: 'Shop Co', legalName: 'Shop Co', phone: '9876543210' });
+await seller('POST', '/v1/seller/agreement', {});
+r = await seller('GET', `/v1/channels/shopify/launch?${launchQuery()}`);
+T('A signed launch with a session goes straight to the connection', r.s === 302 && r.loc === `/v1/channels/shopify/install?shop=${encodeURIComponent(SHOP)}`, r.loc);
+
+// 2. OAuth with an expiring token
+r = await seller('GET', `/v1/channels/shopify/install?shop=${SHOP}`);
+const auth = r.loc ? new URL(r.loc) : null;
+T('Install sends the merchant to Shopify with the current app id', r.s === 302 && auth?.host === SHOP && auth.searchParams.get('client_id') === 'new-app-id', r.loc.slice(0, 120));
+r = await seller('GET', `/v1/channels/shopify/callback?${signQuery({ code: 'code-123', shop: SHOP, state: auth.searchParams.get('state'), timestamp: String(Math.floor(Date.now() / 1000)) })}`);
+T('The callback connects the store', r.s === 302 && /shopify=connected/.test(r.loc), r.loc);
+const form = fake.codeForms[0] || {};
+T('The code exchange asks for an expiring token, form-encoded', form.expiring === '1' && /x-www-form-urlencoded/.test(form.contentType) && form.client_id === 'new-app-id', JSON.stringify({ expiring: form.expiring, type: form.contentType }));
+const ch = (await db.query("SELECT id, state::text AS state FROM channel_connections WHERE provider='shopify' AND store_url=$1", [`https://${SHOP}`])).rows[0];
+T('The store row is connected', ch?.state === 'connected', JSON.stringify(ch));
+
+// 3. refresh before expiry, with rotation (the fake's tokens live 60 s, inside the 5-minute early window, so every use refreshes)
+let before = fake.refreshes;
+r = await seller('POST', `/v1/channels/${ch.id}/sync`, {});
+T('Sync works, refreshing the soon-to-expire token first and calling Shopify with the new one', r.s === 200 && fake.refreshes > before && fake.tokensSeen.at(-1) === `at-${fake.n}`, `${r.s} refreshes ${before}->${fake.refreshes} token=${fake.tokensSeen.at(-1)} newest=at-${fake.n}`);
+await Promise.all([1, 2, 3, 4].map(() => seller('POST', `/v1/channels/${ch.id}/sync`, {})));
+T('Each refresh used the latest rotated refresh token, also with 4 syncs in parallel', fake.staleRefreshes === 0 && fake.tokensSeen.at(-1) === `at-${fake.n}`, `stale=${fake.staleRefreshes}`);
+
+// 4. webhooks from the previous app still verify during the switch
+const hook = (secret) => { const raw = JSON.stringify({ shop_domain: SHOP, orders_requested: [], data_request: { id: 1 } }); return fetch(`${API}/v1/webhooks/shopify/customers-data-request`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-shopify-hmac-sha256': createHmac('sha256', secret).update(raw).digest('base64'), 'x-shopify-shop-domain': SHOP }, body: raw }).then((x) => x.status); };
+T('A webhook signed by the new app is accepted', (await hook(NEW_SECRET)) === 200);
+T('A webhook signed by the previous app is accepted during the switch', (await hook(OLD_SECRET)) === 200);
+T('A webhook with any other signature is refused', (await hook('not-the-secret')) === 401);
+
+// 5. Shopify refuses the refresh token: the store asks to be reconnected, nothing crashes
+fake.refuse = true;
+r = await seller('POST', `/v1/channels/${ch.id}/sync`, {});
+const after = (await db.query('SELECT state::text AS state, last_error FROM channel_connections WHERE id=$1', [ch.id])).rows[0];
+T('A refused refresh marks the store for reconnection', after.state === 'error' && /Reconnect/.test(after.last_error || ''), JSON.stringify(after));
+
+console.log(out.join('\n'));
+console.log(`\n${out.filter((x) => x.startsWith('PASS')).length}/${out.length} passed`);
+server.close(); await db.end();
+process.exit(out.some((x) => x.startsWith('FAIL')) ? 1 : 0);

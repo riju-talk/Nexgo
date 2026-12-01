@@ -3,7 +3,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { config } from '../config.js';
 import { db, withSellerTransaction } from '../db/client.js';
-import { decryptSecret } from './crypto.js';
+import { decryptSecret, encryptSecret } from './crypto.js';
 import { queueCodConfirmation } from './codConfirmation.js';
 
 // Shopify Admin GraphQL integration: OAuth helpers, order import, webhook registration and tracking push-back.
@@ -35,9 +35,10 @@ export function validOauthHmac(query: Record<string, string>): boolean {
   const message = Object.keys(rest).sort().map((k) => `${k}=${rest[k]}`).join('&');
   return safeEqual(hmacHex(message), hmac);
 }
+// Webhooks are signed with the secret of the app that registered them: during an app switch both the new and the previous app's secret count.
 export function validWebhookHmac(raw: string, header: string | undefined): boolean {
   if (!header) return false;
-  return safeEqual(createHmac('sha256', config.SHOPIFY_CLIENT_SECRET ?? '').update(raw).digest('base64'), header);
+  return [config.SHOPIFY_CLIENT_SECRET, config.SHOPIFY_PREVIOUS_CLIENT_SECRET].some((secret) => !!secret && safeEqual(createHmac('sha256', secret).update(raw).digest('base64'), header));
 }
 // The state ties the install to one seller, one shop and one browser (the nonce is also kept in a cookie).
 export function signState(sellerId: string, shop: string, nonce: string) {
@@ -76,14 +77,71 @@ export async function gql(shop: string, token: string, query: string, variables:
   return json.data;
 }
 
-export async function exchangeCode(shop: string, code: string): Promise<string> {
-  let res: Response;
-  try { res = await fetch(`${shopBase(shop)}/admin/oauth/access_token`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_id: config.SHOPIFY_CLIENT_ID, client_secret: config.SHOPIFY_CLIENT_SECRET, code }), signal: AbortSignal.timeout(10_000) }); }
-  catch { throw new ShopifyError('Shopify did not respond while authorising. Try connecting again.'); }
-  const json = await res.json().catch(() => ({})) as { access_token?: string };
-  if (!res.ok || !json.access_token) throw new ShopifyError('Shopify did not return an access token. The approval may have expired: start the connection again.');
-  return json.access_token;
+/** What is stored (encrypted) for a connected store. Older rows hold only the bare token string. Expiring offline tokens (required for public
+ *  apps) last 1 hour and come with a 90-day refresh token that rotates on every refresh; clientId says which app issued them. */
+export type ShopifyCredentials = { accessToken: string; refreshToken?: string; expiresAt?: number; refreshExpiresAt?: number; clientId?: string };
+export const encodeCredentials = (c: ShopifyCredentials) => encryptSecret(JSON.stringify(c));
+export function decodeCredentials(plain: string): ShopifyCredentials {
+  if (plain.startsWith('{')) { const c = JSON.parse(plain) as ShopifyCredentials; if (c.accessToken) return c; }
+  return { accessToken: plain };
 }
+type TokenAnswer = { access_token?: string; refresh_token?: string; expires_in?: number; refresh_token_expires_in?: number };
+const toCredentials = (j: TokenAnswer, clientId: string): ShopifyCredentials => ({
+  accessToken: j.access_token!, clientId,
+  ...(j.refresh_token ? { refreshToken: j.refresh_token } : {}),
+  ...(j.expires_in ? { expiresAt: Date.now() + Number(j.expires_in) * 1000 } : {}),
+  ...(j.refresh_token_expires_in ? { refreshExpiresAt: Date.now() + Number(j.refresh_token_expires_in) * 1000 } : {}),
+});
+async function tokenRequest(shop: string, form: Record<string, string>): Promise<{ status: number; json: TokenAnswer }> {
+  const res = await fetch(`${shopBase(shop)}/admin/oauth/access_token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' }, body: new URLSearchParams(form).toString(), signal: AbortSignal.timeout(10_000) });
+  return { status: res.status, json: (await res.json().catch(() => ({}))) as TokenAnswer };
+}
+
+/** OAuth code -> an EXPIRING offline token (expiring=1, form-encoded, per Shopify's authorization code grant for standalone apps). */
+export async function exchangeCode(shop: string, code: string): Promise<ShopifyCredentials> {
+  let r: { status: number; json: TokenAnswer };
+  try { r = await tokenRequest(shop, { client_id: config.SHOPIFY_CLIENT_ID!, client_secret: config.SHOPIFY_CLIENT_SECRET!, code, expiring: '1' }); }
+  catch { throw new ShopifyError('Shopify did not respond while authorising. Try connecting again.'); }
+  if (r.status >= 300 || !r.json.access_token) throw new ShopifyError('Shopify did not return an access token. The approval may have expired: start the connection again.');
+  return toCredentials(r.json, config.SHOPIFY_CLIENT_ID!);
+}
+
+/** The keys of the app that issued these credentials (the current app, or the previous one during an app switch). */
+function appKeysFor(c: ShopifyCredentials): { id: string; secret: string } | null {
+  if (!c.clientId || c.clientId === config.SHOPIFY_CLIENT_ID) return config.SHOPIFY_CLIENT_ID && config.SHOPIFY_CLIENT_SECRET ? { id: config.SHOPIFY_CLIENT_ID, secret: config.SHOPIFY_CLIENT_SECRET } : null;
+  if (c.clientId === config.SHOPIFY_PREVIOUS_CLIENT_ID && config.SHOPIFY_PREVIOUS_CLIENT_SECRET) return { id: c.clientId, secret: config.SHOPIFY_PREVIOUS_CLIENT_SECRET };
+  return null;
+}
+const REFRESH_EARLY_MS = 5 * 60_000;
+const needsRefresh = (c: ShopifyCredentials) => !!c.expiresAt && !!c.refreshToken && c.expiresAt - Date.now() < REFRESH_EARLY_MS;
+const markReconnect = (client: PoolClient, channelId: string, why: string) => client.query("UPDATE channel_connections SET state='error', last_error=$2, updated_at=now() WHERE id=$1", [channelId, why]);
+
+/** Refreshes one store's token, one process at a time (row lock: Shopify rotates the refresh token, so two parallel refreshes would leave one
+ *  holding a replaced token), and saves the new pair. A refresh token Shopify refuses is final: the store is marked for reconnection.
+ *  Network trouble keeps the current token while it is still valid. */
+async function refreshChannel(channelId: string): Promise<ShopifyCredentials | null> {
+  const client = await db.connect();
+  try {
+    await client.query('BEGIN');
+    const row = (await client.query<{ store_url: string; encrypted_credentials: Buffer | null; key_reference: string | null }>("SELECT store_url, encrypted_credentials, key_reference FROM channel_connections WHERE id=$1 AND provider='shopify' FOR UPDATE", [channelId])).rows[0];
+    if (!row?.encrypted_credentials || !row.key_reference) { await client.query('ROLLBACK'); return null; }
+    const current = decodeCredentials(decryptSecret(row.encrypted_credentials, row.key_reference));
+    if (!needsRefresh(current)) { await client.query('COMMIT'); return current; } // another process refreshed it while we waited
+    const stillValid = () => (current.expiresAt ?? 0) > Date.now() ? current : null;
+    const keys = appKeysFor(current);
+    if (!keys) { await markReconnect(client, channelId, 'This store was connected through a Shopify app whose keys are no longer on the server. Reconnect it with Shopify.'); await client.query('COMMIT'); return stillValid(); }
+    let r: { status: number; json: TokenAnswer };
+    try { r = await tokenRequest(row.store_url.replace(/^https?:\/\//, ''), { client_id: keys.id, client_secret: keys.secret, grant_type: 'refresh_token', refresh_token: current.refreshToken! }); }
+    catch { await client.query('ROLLBACK'); return stillValid(); }
+    if (r.status === 400 || r.status === 401) { await markReconnect(client, channelId, 'Shopify ended this connection (its refresh token is no longer valid). Reconnect the store with Shopify.'); await client.query('COMMIT'); return null; }
+    if (r.status >= 300 || !r.json.access_token) { await client.query('ROLLBACK'); return stillValid(); }
+    const next = toCredentials(r.json, keys.id); const enc = encodeCredentials(next);
+    await client.query('UPDATE channel_connections SET encrypted_credentials=$2, key_reference=$3, updated_at=now() WHERE id=$1', [channelId, enc.ciphertext, enc.keyReference]);
+    await client.query('COMMIT');
+    return next;
+  } catch (e) { await client.query('ROLLBACK').catch(() => {}); throw e; } finally { client.release(); }
+}
+
 
 export const WEBHOOK_CREATE = 'mutation($t:WebhookSubscriptionTopic!,$u:String!){webhookSubscriptionCreate(topic:$t,webhookSubscription:{uri:$u,format:JSON}){userErrors{message}}}';
 const WEBHOOK_TOPICS = ['ORDERS_CREATE', 'ORDERS_CANCELLED', 'APP_UNINSTALLED'];
@@ -127,8 +185,11 @@ export type Channel = { id: string; seller_id: string; store_url: string; token:
 export async function loadChannel(channelId: string): Promise<Channel | null> {
   const r = await db.query<{ id: string; seller_id: string; store_url: string; encrypted_credentials: Buffer | null; key_reference: string | null }>("SELECT id,seller_id,store_url,encrypted_credentials,key_reference FROM channel_connections WHERE id=$1 AND provider='shopify'", [channelId]);
   const row = r.rows[0]; if (!row?.encrypted_credentials || !row.key_reference) return null;
-  try { return { id: row.id, seller_id: row.seller_id, store_url: row.store_url, token: decryptSecret(row.encrypted_credentials, row.key_reference) }; }
+  let creds: ShopifyCredentials;
+  try { creds = decodeCredentials(decryptSecret(row.encrypted_credentials, row.key_reference)); }
   catch { return null; } // a token we can no longer decrypt (key rotated) is the same as no token: the seller reconnects
+  if (needsRefresh(creds)) { const fresh = await refreshChannel(row.id); if (!fresh) return null; creds = fresh; }
+  return { id: row.id, seller_id: row.seller_id, store_url: row.store_url, token: creds.accessToken };
 }
 export const shopOf = (c: Channel) => c.store_url.replace(/^https?:\/\//, '');
 

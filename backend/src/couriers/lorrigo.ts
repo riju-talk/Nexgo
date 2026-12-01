@@ -270,6 +270,31 @@ export class LorrigoAdapter implements CourierAdapter {
     return out;
   }
 
+  /** Lorrigo's NDR list (GET /ndr/orders, 100 per page): one row per parcel with attempts and whether an action was taken there. Read-only. */
+  async ndrOrders(maxPages = 30): Promise<Record<string, unknown>[]> {
+    const out: Record<string, unknown>[] = [];
+    for (let page = 1; page <= maxPages; page++) {
+      const res = await this.call('GET', `/ndr/orders?page=${page}&limit=100`);
+      const rows = isObj(res) && Array.isArray(res.data) ? res.data.filter(isObj) : [];
+      out.push(...rows);
+      if (rows.length < 100) break;
+    }
+    return out;
+  }
+
+  /** COD remittances Lorrigo owes / paid the platform (GET /remittance). Read-only. */
+  async remittances(maxPages = 20): Promise<Record<string, unknown>[]> {
+    const out: Record<string, unknown>[] = [];
+    for (let page = 1; page <= maxPages; page++) {
+      const res = await this.call('GET', `/remittance?page=${page}&limit=50`);
+      const rows = isObj(res) && Array.isArray(res.remittanceOrders) ? res.remittanceOrders.filter(isObj) : [];
+      out.push(...rows);
+      const p = isObj(res) && isObj(res.pagination) ? res.pagination : null;
+      if (!rows.length || !p || Number(p.page ?? page) >= Number(p.pages ?? page)) break;
+    }
+    return out;
+  }
+
   /** Finds a Lorrigo order by the reference we sent., and it only lists couriers that serve this lane. */
   private async assertServiceable(lorrigoOrderId: string, courierId: string): Promise<void> {
     const res = await this.call('GET', `/shipments/${encodeURIComponent(lorrigoOrderId)}/rates`);

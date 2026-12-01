@@ -1,0 +1,41 @@
+# NEXGO's Shopify app configuration. NEXGO's own server does the install (OAuth), order import, webhooks and fulfilment,
+# so this app has no server of its own: Shopify only needs these addresses. Push it with:  npx @shopify/cli@latest app deploy
+# (first time: npx @shopify/cli@latest app config link  ->  pick the PUBLIC app, which fills client_id below).
+# Must match the server: SHOPIFY_CLIENT_ID / SHOPIFY_CLIENT_SECRET in .env, SHOPIFY_SCOPES (config.ts default), SHOPIFY_API_VERSION.
+
+client_id = "PASTE_THE_PUBLIC_APP_CLIENT_ID"
+name = "NEXGO"
+application_url = "https://mynexgo.in/v1/channels/shopify/launch"
+embedded = false
+
+[access_scopes]
+# NEXGO sends the scopes itself in the OAuth redirect (authorization code grant for a standalone app), hence the install flow below.
+scopes = "read_orders,write_orders,read_customers,read_products,read_locations,read_fulfillments,write_fulfillments,read_merchant_managed_fulfillment_orders,write_merchant_managed_fulfillment_orders,read_assigned_fulfillment_orders,write_assigned_fulfillment_orders,read_third_party_fulfillment_orders,write_third_party_fulfillment_orders"
+use_legacy_install_flow = true
+
+[auth]
+redirect_urls = ["https://mynexgo.in/v1/channels/shopify/callback"]
+
+[webhooks]
+api_version = "2026-10"
+
+# Mandatory privacy (compliance) webhooks, each answered and HMAC-checked by routes/shopifyCompliance.ts.
+[[webhooks.subscriptions]]
+compliance_topics = ["customers/data_request"]
+uri = "https://mynexgo.in/v1/webhooks/shopify/customers-data-request"
+
+[[webhooks.subscriptions]]
+compliance_topics = ["customers/redact"]
+uri = "https://mynexgo.in/v1/webhooks/shopify/customers-redact"
+
+[[webhooks.subscriptions]]
+compliance_topics = ["shop/redact"]
+uri = "https://mynexgo.in/v1/webhooks/shopify/shop-redact"
+
+# orders/create, orders/cancelled and app/uninstalled are registered per store by the server after install (lib/shopify.ts registerWebhooks).
+
+[pos]
+embedded = false
+
+[build]
+automatically_update_urls_on_dev = false
