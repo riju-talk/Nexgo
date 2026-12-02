@@ -44,7 +44,9 @@ export class AdaptiveLimiter {
   private readonly pacing: Waiter[] = []; // calls holding a slot, waiting for their turn in the per-second schedule (or for a 429 pause to end)
   private ticking = false;
 
-  constructor(private readonly max: number, private readonly min = 4, start = 24, private readonly now: () => number = Date.now, private readonly rates: RateOptions = NO_RATE, private readonly sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms))) {
+  private readonly recentStarts: number[] = []; // start times of the calls of the last second (to learn a rate on the first 429)
+
+  constructor(private readonly max: number, private readonly min = 4, start = 24, private readonly now: () => number = Date.now, private rates: RateOptions = NO_RATE, private readonly sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms))) {
     this.allowed = Math.max(min, Math.min(start, max));
     this.rate = rates.start;
   }
@@ -62,6 +64,7 @@ export class AdaptiveLimiter {
     else this.active += 1;
     try {
       if (Number.isFinite(this.rate) || this.now() < this.cooldownUntil) await new Promise<void>((go) => { enqueue(this.pacing, { key, go }); this.tick(); });
+      if (!Number.isFinite(this.rate)) { const t = this.now(); this.recentStarts.push(t); while (this.recentStarts.length && t - this.recentStarts[0] > 1000) this.recentStarts.shift(); }
       return await fn();
     } finally { this.active -= 1; if (low) this.lowActive -= 1; this.drain(); }
   }
@@ -82,6 +85,15 @@ export class AdaptiveLimiter {
   /** The aggregator said "too many requests": halve the limits (once per burst) and pause every caller for `retryAfterMs`. */
   tooMany(retryAfterMs = 1000) {
     this.cooldownUntil = Math.max(this.cooldownUntil, this.now() + Math.min(Math.max(retryAfterMs, 250), 10_000));
+    // No per-second limit yet (an aggregator whose limit nobody knows, e.g. Lorrigo): learn it from this first 429. The calls started in the last second
+    // were too many, so the rate becomes 70% of that (at least 1/s) and from then on adapts like a configured one (up to 3x what was seen).
+    if (!Number.isFinite(this.rate)) {
+      const t = this.now(); const seen = this.recentStarts.filter((s) => t - s <= 1000).length;
+      this.rates = { start: Math.max(1, seen * 0.7), min: 1, max: Math.max(3, seen * 3) };
+      this.rate = this.rates.start; this.nextStart = t; this.lastTooMany = t; this.okStreak = 0;
+      this.allowed = Math.max(this.min, Math.floor(this.allowed * 0.5));
+      return;
+    }
     this.backOff(0.5, 0.7); // calls at once halve; the rate drops by 30% (halving it kept the average far below what the aggregator allows)
   }
 

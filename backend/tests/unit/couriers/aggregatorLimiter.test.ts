@@ -108,4 +108,14 @@ describe('AdaptiveLimiter', () => {
     await Promise.all([[30, 'c'], [10, 'a'], [20, 'b'], [5, 'first']].map(([key, name]) => withPriority(key as number, () => limiter.run(async () => { order.push(name as string); }))));
     expect(order).toEqual(['c', 'first', 'a', 'b']); // 'c' arrived to an idle limiter and went at once; the rest by booking start
   });
+
+  it('an aggregator with no known per-second limit learns one from its first 429 (70% of what was started in that second)', async () => {
+    const c = clock(); const limiter = new AdaptiveLimiter(100, 4, 100, c.now, undefined, async (ms) => { c.advance(ms); });
+    expect(limiter.state.perSecond).toBeUndefined();
+    await Promise.all(Array.from({ length: 20 }, () => limiter.run(async () => {})));
+    limiter.tooMany();
+    expect(limiter.state.perSecond).toBe(14);
+    c.advance(5000); for (let i = 0; i < 200; i++) limiter.ok();
+    expect(limiter.state.perSecond).toBe(60); // grows back, never above 3x what was seen
+  });
 });

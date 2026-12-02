@@ -355,7 +355,8 @@ export class LorrigoAdapter implements CourierAdapter {
     } catch (e) {
       // Timeout / 5xx: Lorrigo may have booked anyway. A refusal can also mean "already shipped" (an earlier answer was lost), so the order is read before it is believed.
       // When it cannot be read after a timeout, the ORIGINAL error goes up: the outcome is unknown and the reconciler finds out.
-      if (e instanceof LorrigoError && !isBalanceRefusal(e.message)) { const after = await this.readShipment(order.id).catch(() => null); if (after?.awb) return result(after.awb, after.id, after.routing); }
+      // Not after a 429: Lorrigo refused that request unprocessed, so there is nothing to read back (on Shiprocket such read-backs became most of the refused calls).
+      if (e instanceof LorrigoError && e.upstreamStatus !== 429 && !isBalanceRefusal(e.message)) { const after = await this.readShipment(order.id).catch(() => null); if (after?.awb) return result(after.awb, after.id, after.routing); }
       if (e instanceof LorrigoError && isBalanceRefusal(e.message)) {
         console.error('Lorrigo refused a booking for balance: top the wallet up or raise the credit limit to resume bookings.'); // the platform's problem, not the seller's
         await markRefused('lorrigo'); // recorded for every process: bookings are on hold until Lorrigo accepts again

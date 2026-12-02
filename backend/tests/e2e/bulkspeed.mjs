@@ -23,6 +23,8 @@ if (SR) {
   svc = (await db.query("SELECT cs.id, cs.external_service_id AS ext, cp.id AS pid FROM courier_services cs JOIN courier_providers cp ON cp.id = cs.provider_id WHERE cs.code = 'delhivery-250-gms'")).rows[0];
   await db.query("UPDATE courier_providers SET aggregator = 'lorrigo' WHERE id = $1", [svc.pid]);
   fake = startFakeAggregator({ port: 4555, latencyMs: LATENCY, courierIds: [svc.ext] });
+  // BULK_LORRIGO_PER_SECOND: the fake Lorrigo refuses (HTTP 429, no Retry-After) more than this many calls a second. Lorrigo's real limit is unknown.
+  fake.mode.perSecond = Number(process.env.BULK_LORRIGO_PER_SECOND || 0);
 }
 
 let jar = ''; let csrf = '';
@@ -65,7 +67,7 @@ const ms = Date.now() - t0;
 const firstDone = marks.find(([, d]) => d > 0)?.[0] ?? ms;
 const calls = Object.fromEntries(Object.entries(fake.stats.calls).map(([k, v]) => [k, v - (before[k] || 0)]).filter(([, v]) => v));
 const totalCalls = Object.values(calls).reduce((a, v) => a + v, 0);
-console.log('METRIC ' + JSON.stringify({ aggregator: SR ? `shiprocket (fake, ${PER_SECOND} calls/s)` : 'lorrigo (fake)', refused429: fake.stats.tooMany, orders: N, latencyMs: LATENCY, seconds: +(ms / 1000).toFixed(1), perSecond: +(b.assigned / (ms / 1000)).toFixed(1), firstBookedAfterMs: firstDone, assigned: b.assigned, failed: b.failed, peakCallsInFlight: fake.stats.peak, callsPerBooking: +(totalCalls / Math.max(1, b.assigned)).toFixed(2), calls }));
+console.log('METRIC ' + JSON.stringify({ aggregator: SR ? `shiprocket (fake, ${PER_SECOND} calls/s)` : `lorrigo (fake${fake.mode.perSecond ? `, ${fake.mode.perSecond} calls/s` : ''})`, refused429: fake.stats.tooMany, orders: N, latencyMs: LATENCY, seconds: +(ms / 1000).toFixed(1), perSecond: +(b.assigned / (ms / 1000)).toFixed(1), firstBookedAfterMs: firstDone, assigned: b.assigned, failed: b.failed, peakCallsInFlight: fake.stats.peak, callsPerBooking: +(totalCalls / Math.max(1, b.assigned)).toFixed(2), calls }));
 
 T(`All ${N} orders booked, none failed`, b.assigned === N && b.failed === 0, JSON.stringify({ assigned: b.assigned, failed: b.failed, err: b.results?.find((x) => !x.ok)?.error }));
 const rows = (await db.query(`SELECT count(*)::int AS n, count(DISTINCT order_id)::int AS orders, count(DISTINCT awb)::int AS awbs, COALESCE(sum(shipping_charge_paise),0)::bigint AS charged FROM shipments WHERE seller_id = $1`, [sellerId])).rows[0];
@@ -73,12 +75,12 @@ T('One shipment per order, every AWB different', rows.n === N && rows.orders ===
 const bal = Number((await db.query(`SELECT COALESCE(SUM(CASE WHEN entry_type IN ('credit','release') THEN amount_paise WHEN entry_type IN ('debit','hold') THEN -amount_paise ELSE amount_paise END),0)::bigint AS b FROM wallet_entries WHERE seller_id = $1`, [sellerId])).rows[0].b);
 T('Wallet = start - charges (each booking charged exactly once)', bal === startBalance - Number(rows.charged), JSON.stringify([bal, startBalance, rows.charged]));
 T('Each order was booked once at the aggregator', fake.stats.shipmentsBooked === N && !fake.stats.repeatShips, JSON.stringify([fake.stats.shipmentsBooked, fake.stats.repeatShips]));
-if (SR) {
+if (SR || fake.mode.perSecond) {
   const share = fake.stats.tooMany / Math.max(1, totalCalls);
-  T('Shiprocket refused only a small share of the calls (production: 7,119 of ~20,000 refused, plus a storm of read-backs)', share < 0.1, `${fake.stats.tooMany} refused of ${totalCalls} (${(share * 100).toFixed(1)}%)`);
-  T('No read-back calls after refused bookings (GET /orders/show)', !calls['GET /orders/show/:id'], JSON.stringify(calls));
-  for (let i = 0; i < 120 && fake.stats.pickupsRequested < N; i++) await new Promise((r) => setTimeout(r, 500)); // the pickup requests follow in the background lane
-  T('Every booked parcel still got its pickup request', fake.stats.pickupsRequested >= N, `${fake.stats.pickupsRequested} of ${N}`);
+  T('The aggregator refused only a small share of the calls (production: 7,119 of ~20,000 refused, plus a storm of read-backs)', share < 0.1, `${fake.stats.tooMany} refused of ${totalCalls} (${(share * 100).toFixed(1)}%)`);
+  if (SR) T('No read-back calls after refused bookings (GET /orders/show)', !calls['GET /orders/show/:id'], JSON.stringify(calls));
+  if (SR) for (let i = 0; i < 120 && fake.stats.pickupsRequested < N; i++) await new Promise((r) => setTimeout(r, 500)); // the pickup requests follow in the background lane
+  if (SR) T('Every booked parcel still got its pickup request', fake.stats.pickupsRequested >= N, `${fake.stats.pickupsRequested} of ${N}`);
 }
 const minSeconds = Number(process.env.BULK_MAX_SECONDS || 0);
 if (minSeconds) T(`Finished within ${minSeconds} s`, ms <= minSeconds * 1000, `${(ms / 1000).toFixed(1)} s`);
