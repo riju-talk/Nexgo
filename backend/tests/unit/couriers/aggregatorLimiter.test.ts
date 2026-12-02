@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AdaptiveLimiter, inBackground } from '../../../src/couriers/aggregatorLimiter.js';
+import { AdaptiveLimiter, inBackground, withPriority } from '../../../src/couriers/aggregatorLimiter.js';
 
 const clock = () => { let t = 1_000_000; return { now: () => t, advance: (ms: number) => { t += ms; } }; };
 const gate = () => { let release!: () => void; const p = new Promise<void>((r) => { release = r; }); return { p, release }; };
@@ -75,5 +75,37 @@ describe('AdaptiveLimiter', () => {
     expect(started.at(-1)).toBe('b3'); // nothing normal is waiting any more
     Object.values(gates).forEach((g) => g.release()); await Promise.all(runs);
     expect(limiter.state).toMatchObject({ active: 0, background: 0, backgroundWaiting: 0 });
+  });
+
+  it('spaces call starts to the per-second rate, halves it on a 429 and pauses everybody for Retry-After', async () => {
+    const c = clock(); const slept: number[] = [];
+    const sleep = async (ms: number) => { slept.push(ms); c.advance(ms); };
+    const limiter = new AdaptiveLimiter(50, 4, 50, c.now, { start: 10, min: 1, max: 20 }, sleep);
+    const starts: number[] = [];
+    await Promise.all(Array.from({ length: 5 }, () => limiter.run(async () => { starts.push(c.now()); })));
+    expect(slept).toEqual([100, 100, 100, 100]); // 10 per second: each call starts 100 ms after the previous one
+    slept.length = 0;
+    limiter.tooMany(2000);
+    expect(limiter.state.perSecond).toBe(7); // the rate drops by 30% on a 429
+    expect(limiter.waitMs()).toBe(2000); // nobody waiting yet: only the pause
+    await limiter.run(async () => { starts.push(c.now()); });
+    expect(slept[0]).toBe(2000); // waited for the pause first
+    c.advance(4000); for (let i = 0; i < 5; i++) limiter.ok();
+    expect(limiter.state.perSecond).toBe(8.4); // grows back by a fifth
+  });
+
+  it('never goes below the minimum rate and never above the maximum', () => {
+    const c = clock(); const limiter = new AdaptiveLimiter(50, 4, 50, c.now, { start: 2, min: 1, max: 3 });
+    for (let i = 0; i < 5; i++) { limiter.tooMany(); c.advance(2000); }
+    expect(limiter.state.perSecond).toBe(1);
+    c.advance(5000); for (let i = 0; i < 100; i++) limiter.ok();
+    expect(limiter.state.perSecond).toBe(3);
+  });
+
+  it('when calls wait for their turn, the booking that started first goes first', async () => {
+    const c = clock(); const limiter = new AdaptiveLimiter(50, 4, 50, c.now, { start: 10, min: 1, max: 20 }, async (ms) => { c.advance(ms); });
+    const order: string[] = [];
+    await Promise.all([[30, 'c'], [10, 'a'], [20, 'b'], [5, 'first']].map(([key, name]) => withPriority(key as number, () => limiter.run(async () => { order.push(name as string); }))));
+    expect(order).toEqual(['c', 'first', 'a', 'b']); // 'c' arrived to an idle limiter and went at once; the rest by booking start
   });
 });

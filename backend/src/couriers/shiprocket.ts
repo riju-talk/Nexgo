@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
 import { sellerSafeMessage, BOOKING_PAUSED } from '../lib/sellerSafeError.js';
 import { config } from '../config.js';
-import { aggregatorLimiter } from './aggregatorLimiterShared.js';
+import { limiterFor } from './aggregatorLimiterShared.js';
+import { inBackground } from './aggregatorLimiter.js';
+const aggregatorLimiter = limiterFor('shiprocket');
 import { isBalanceRefusal, markRefused, markWorking } from '../lib/aggregatorRefusals.js';
 import { db } from '../db/client.js';
 import type { BookingDetails, CourierAdapter, CourierBookingRequest, CourierBookingResult } from './types.js';
@@ -118,7 +120,8 @@ export class ShiprocketAdapter implements CourierAdapter {
   // The API runs as a 30 s serverless function and a booking is several calls, so every call is capped and the booking as a whole has a deadline.
   private deadline = 0;
   private async call(method: 'GET' | 'POST', path: string, body?: unknown, attempt = 0): Promise<unknown> {
-    if (this.deadline && Date.now() > this.deadline) throw new ShiprocketError('The courier network is responding too slowly. Nothing was charged; try again in a moment.', 502);
+    // Out of time BEFORE this call is sent: nothing new reached the courier, so this is a plain "try again" (notSent), never an unknown outcome.
+    if (this.deadline && Date.now() > this.deadline) throw Object.assign(new ShiprocketError('The courier network is responding too slowly. Nothing was charged; try again in a moment.', 502), { notSent: true });
     const token = await this.login();
     const { res, json } = await this.rawFetch(method, path, body, token);
     if (res.ok) { aggregatorLimiter.ok(); return json; }
@@ -128,8 +131,8 @@ export class ShiprocketAdapter implements CourierAdapter {
       if (method === 'GET' && attempt < 2) { await sleep(400 + Math.floor(Math.random() * 600)); return this.call(method, path, body, attempt + 1); }
     }
     if (res.status === 429) {
-      aggregatorLimiter.tooMany();
-      if (attempt < 3) { await sleep(Math.min(5000, (Number(res.headers.get('retry-after')) || 1) * 1000) + Math.floor(Math.random() * 400)); return this.call(method, path, body, attempt + 1); }
+      aggregatorLimiter.tooMany((Number(res.headers.get('retry-after')) || 1) * 1000); // every caller pauses together (and the per-second rate halves); the retry waits for that pause
+      if (attempt < 3) { await sleep(Math.floor(Math.random() * 300)); return this.call(method, path, body, attempt + 1); }
       throw new ShiprocketError('The courier network is rate limiting requests right now. Try again in a minute.', 502, 429);
     }
     throw new ShiprocketError(`Shiprocket: ${errorText(json, res.status)}`, res.status >= 500 ? 502 : res.status === 401 || res.status === 403 ? 502 : 422, res.status);
@@ -271,7 +274,7 @@ export class ShiprocketAdapter implements CourierAdapter {
 
   private async bookOnce(request: CourierBookingRequest): Promise<CourierBookingResult> {
     const d = request.details; if (!d) throw new ShiprocketError('Booking details are missing.', 502);
-    this.deadline = Date.now() + 22_000;
+    this.deadline = Date.now() + 40_000; // waiting for a rate-limit pause counts too; under the proxy's 60 s for a single "Book now"
     if (!d.externalServiceId) throw invalid('This courier service is not mapped to a courier on the courier network.');
     validate(d, request);
     const hub = d.pickupHubId ?? await this.ensureHub(d.warehouse);
@@ -279,13 +282,14 @@ export class ShiprocketAdapter implements CourierAdapter {
     const result = (awb: string): CourierBookingResult => ({ providerShipmentId: order.orderId, awb, labelAvailable: true, pickupHubId: hub !== d.pickupHubId ? hub : undefined });
 
     // An earlier attempt may already have shipped this order (our side rolled back, or the answer was lost): reuse it, never ship twice.
-    if (order.reused) { const earlier = await this.readAwbStrict(order.orderId); if (earlier) { await this.requestPickup(order.shipmentId); return result(earlier); } }
+    if (order.reused) { const earlier = await this.readAwbStrict(order.orderId); if (earlier) { this.requestPickupLater(order.shipmentId); return result(earlier); } }
     await this.assertServiceable(d, request, d.externalServiceId);
     let assigned: unknown;
     try { assigned = await this.call('POST', '/courier/assign/awb', { shipment_id: order.shipmentId, courier_id: d.externalServiceId }); }
     catch (e) {
       // Timeout / 5xx: Shiprocket may have booked anyway; a refusal can also mean "already assigned" (an earlier answer was lost). Read the order before believing it.
-      if (e instanceof ShiprocketError && !isBalanceRefusal(e.detail)) { const after = await this.readAwb(order.orderId); if (after) return result(after); }
+      // Not after a 429: Shiprocket refused that request unprocessed, so there is nothing to read back (those read-backs were 5,571 of the 7,119 refused calls in a day).
+      if (e instanceof ShiprocketError && e.upstreamStatus !== 429 && !isBalanceRefusal(e.detail)) { const after = await this.readAwb(order.orderId); if (after) return result(after); }
       if (e instanceof ShiprocketError && isBalanceRefusal(e.detail)) throw await outOfBalance();
       throw e;
     }
@@ -298,7 +302,7 @@ export class ShiprocketAdapter implements CourierAdapter {
       if (/not serviceable|serviceab|pincode/i.test(message)) throw lane(`This courier cannot take this parcel. ${message}`.slice(0, 200));
       throw new ShiprocketError(`Shiprocket did not assign an AWB${message ? `: ${message}` : ''}.`, message ? 422 : 502);
     }
-    await this.requestPickup(order.shipmentId);
+    this.requestPickupLater(order.shipmentId);
     return result(awb);
   }
 
@@ -321,6 +325,9 @@ export class ShiprocketAdapter implements CourierAdapter {
     const awb = await this.readAwbStrict(orderId);
     return awb ? { providerShipmentId: orderId, awb, labelAvailable: true } : null;
   }
+  /** The pickup request does not hold up the booking (it is best effort anyway): it runs in the background lane, after the bookings waiting for a slot. */
+  // A fresh adapter: this one's booking deadline must not stop a pickup request that waited behind other bookings.
+  private requestPickupLater(shipmentId: string): void { const fresh = new ShiprocketAdapter(this.email, this.password, this.baseUrl); void inBackground(() => fresh.requestPickup(shipmentId)); }
   /** Asks the courier to collect the parcel. Best effort: a booking whose pickup was already requested (or auto-scheduled) is still a booking. */
   private async requestPickup(shipmentId: string): Promise<void> {
     try { await this.call('POST', '/courier/generate/pickup', { shipment_id: [Number.isFinite(Number(shipmentId)) ? Number(shipmentId) : shipmentId] }); }

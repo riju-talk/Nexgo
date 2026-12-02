@@ -28,7 +28,7 @@ const SUITES = {
   speed: { env: LORRIGO }, cancel: { env: LORRIGO }, actions: { env: LORRIGO }, tracking: { env: LORRIGO }, notifications: { env: LORRIGO }, webhooks: { env: { ...LORRIGO, ...SHIPROCKET } },
   shiprocket: { env: SHIPROCKET }, failover: { env: { ...LORRIGO, ...SHIPROCKET } },
   weight: { env: { ...LORRIGO, WEIGHT_DISPUTE_SYNC_MINUTES: '0' } },
-  shopify: { env: { SHOPIFY_CLIENT_ID: 'new-app-id', SHOPIFY_CLIENT_SECRET: 'new-app-secret-0123456789', SHOPIFY_PREVIOUS_CLIENT_ID: 'old-app-id', SHOPIFY_PREVIOUS_CLIENT_SECRET: 'old-app-secret-0123456789', SHOPIFY_TEST_BASE: 'http://127.0.0.1:4566' } }, cod: { env: LORRIGO }, metrics: { env: LORRIGO }, manifests: { env: LORRIGO }, 'states-otp': { env: LORRIGO }, lazy: { env: LORRIGO }, adminLists: { env: LORRIGO, after: 'lazy' }, limits: { env: LORRIGO }, bulkspeed: { env: LORRIGO }, platform: { env: LORRIGO, after: 'cancel' },
+  shopify: { env: { SHOPIFY_CLIENT_ID: 'new-app-id', SHOPIFY_CLIENT_SECRET: 'new-app-secret-0123456789', SHOPIFY_PREVIOUS_CLIENT_ID: 'old-app-id', SHOPIFY_PREVIOUS_CLIENT_SECRET: 'old-app-secret-0123456789', SHOPIFY_TEST_BASE: 'http://127.0.0.1:4566' } }, cod: { env: LORRIGO }, metrics: { env: LORRIGO }, manifests: { env: LORRIGO }, 'states-otp': { env: LORRIGO }, lazy: { env: LORRIGO }, adminLists: { env: LORRIGO, after: 'lazy' }, limits: { env: LORRIGO }, bulkspeed: { env: LORRIGO }, 'bulkspeed-sr': { file: 'bulkspeed', env: { ...SHIPROCKET, BULK_AGGREGATOR: 'shiprocket' } }, platform: { env: LORRIGO, after: 'cancel' },
 };
 const BASE = {
   NODE_ENV: 'development', PORT: '4011', FRONTEND_ORIGIN: 'http://localhost:3021', COOKIE_SECURE: 'false',
@@ -67,7 +67,7 @@ console.log(`migrations on an empty database: ${(migrated.stdout.match(/Applied/
 const wanted = process.argv.slice(2).filter((a) => SUITES[a]); const names = wanted.length ? wanted : Object.keys(SUITES);
 let bad = 0;
 for (const name of names) {
-  const suite = SUITES[name]; const file = join(backend, 'tests', 'e2e', `${name}.mjs`);
+  const suite = SUITES[name]; const file = join(backend, 'tests', 'e2e', `${suite.file ?? name}.mjs`);
   const dbName = suite.after ? `nxe2e_${suite.after}`.toLowerCase().replace(/-/g, '_') : `nxe2e_${name}`.toLowerCase().replace(/-/g, '_');
   const url = `${SERVER}/${dbName}`;
   // E2E_EXTRA_ENV='{"DB_POOL_MAX":"48"}' tries a setting without editing this file (benchmarks).

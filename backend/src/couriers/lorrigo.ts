@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { sellerSafeMessage, BOOKING_PAUSED } from '../lib/sellerSafeError.js';
 import { volumetricWeightG } from '../lib/money.js';
-import { aggregatorLimiter } from './aggregatorLimiterShared.js';
+import { limiterFor } from './aggregatorLimiterShared.js';
+const aggregatorLimiter = limiterFor('lorrigo');
 import { isBalanceRefusal, markRefused, markWorking } from '../lib/aggregatorRefusals.js';
 import { db } from '../db/client.js';
 import type { BookingDetails, CourierAdapter, CourierBookingRequest, CourierBookingResult, NdrCourierAction } from './types.js';
@@ -83,7 +84,8 @@ export class LorrigoAdapter implements CourierAdapter {
   // The API runs as a 30 s serverless function and a booking is up to six calls, so every call is capped and the booking as a whole has a deadline.
   private deadline = 0;
   private async call(method: 'GET' | 'POST', path: string, body?: unknown, attempt = 0): Promise<unknown> {
-    if (this.deadline && Date.now() > this.deadline) throw new LorrigoError('Lorrigo is responding too slowly. Nothing was charged; try again in a moment.', 502);
+    // Out of time BEFORE this call is sent: nothing new reached the courier, so this is a plain "try again" (notSent), never an unknown outcome.
+    if (this.deadline && Date.now() > this.deadline) throw Object.assign(new LorrigoError('Lorrigo is responding too slowly. Nothing was charged; try again in a moment.', 502), { notSent: true });
     const t0 = Date.now();
     let res: Response; let text: string;
     try {
@@ -100,8 +102,8 @@ export class LorrigoAdapter implements CourierAdapter {
       if (method === 'GET' && attempt < 2) { await sleep(400 + Math.floor(Math.random() * 600)); return this.call(method, path, body, attempt + 1); }
     }
     if (res.status === 429) {
-      aggregatorLimiter.tooMany(); // slow everybody down at once, then retry this call after the pause the aggregator asked for (with a little jitter)
-      if (attempt < 3) { await sleep(Math.min(5000, (Number(res.headers.get('retry-after')) || 1) * 1000) + Math.floor(Math.random() * 400)); return this.call(method, path, body, attempt + 1); }
+      aggregatorLimiter.tooMany((Number(res.headers.get('retry-after')) || 1) * 1000); // every caller pauses together for what the aggregator asked; the retry waits for that pause
+      if (attempt < 3) { await sleep(Math.floor(Math.random() * 300)); return this.call(method, path, body, attempt + 1); }
       throw new LorrigoError('Lorrigo is rate limiting requests right now. Try again in a minute.', 502, 429);
     }
     const message = (isObj(json) && (typeof json.message === 'string' ? json.message : typeof json.error === 'string' ? json.error : null)) || `Lorrigo error ${res.status}`;
@@ -336,7 +338,7 @@ export class LorrigoAdapter implements CourierAdapter {
 
   private async bookOnce(request: CourierBookingRequest): Promise<CourierBookingResult> {
     const d = request.details; if (!d) throw new LorrigoError('Booking details are missing.', 502);
-    this.deadline = Date.now() + 22_000;
+    this.deadline = Date.now() + 40_000; // waiting for a rate-limit pause counts too; under the proxy's 60 s for a single "Book now"
     if (!d.externalServiceId) throw invalid('This courier service is not mapped to a Lorrigo courier.');
     validate(d, request);
     const hubId = d.pickupHubId ?? await this.ensureHub(d.warehouse);
