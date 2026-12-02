@@ -96,7 +96,7 @@ export class LorrigoAdapter implements CourierAdapter {
     if (res.ok) { aggregatorLimiter.ok(); return json; }
     if (res.status === 502 || res.status === 503 || res.status === 504) {
       // The aggregator's own servers are struggling (seen under a 70-order batch): everybody eases off, and a read (safe to repeat) is tried again after a short pause.
-      aggregatorLimiter.tooMany();
+      aggregatorLimiter.strained();
       if (method === 'GET' && attempt < 2) { await sleep(400 + Math.floor(Math.random() * 600)); return this.call(method, path, body, attempt + 1); }
     }
     if (res.status === 429) {

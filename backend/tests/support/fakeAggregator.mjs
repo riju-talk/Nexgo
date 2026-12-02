@@ -72,6 +72,8 @@ export function startFakeAggregator({ port = 4555, latencyMs = 300, courierIds =
         return send(res, 200, mode.postAwb ? { success: true, shipment: o.shipment } : { success: true });
       }
       if (method === 'POST' && path === '/ndr/action') { count('POST /ndr/action'); if (mode.ndrDown) return send(res, 500, { message: 'Internal error' }); stats.ndrActions = (stats.ndrActions || 0) + 1; return send(res, 200, { success: true }); }
+      const shipOne = path.match(/^\/shipments\/(shp_[^/]+)$/);
+      if (method === 'GET' && shipOne) { count('GET /shipments/:id'); return send(res, 200, { id: shipOne[1], routing_code: 'BOM/DEL' }); }
       const cancel = path.match(/^\/shipments\/([^/]+)\/cancel$/);
       if (method === 'POST' && cancel) { count('POST /shipments/:id/cancel'); if (mode.cancelDown) return send(res, 500, { message: 'Internal error' }); stats.cancels += 1; for (const o of orders.values()) if (o.shipment?.id === cancel[1]) o.cancelled = true; return send(res, 200, { success: true }); }
       send(res, 404, { message: 'Unknown endpoint ' + method + ' ' + path });

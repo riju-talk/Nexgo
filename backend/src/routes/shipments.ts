@@ -15,6 +15,7 @@ import { laneRefusalOf, rememberLaneRefusals, type LaneRefusal } from '../lib/la
 import { storage, STORAGE_NOT_CONNECTED } from '../lib/storage.js';
 import { config } from '../config.js';
 import { courierAdapter } from '../couriers/registry.js';
+import { inBackground } from '../couriers/aggregatorLimiter.js';
 import { sellerSafeMessage, BOOKING_PAUSED } from '../lib/sellerSafeError.js';
 import { READY_SQL, assertOrderReady } from '../lib/orderReadiness.js';
 import { assertNoOpenBooking, beginAttempt, bookingInProgress, bookingOutcomeUnknown, bookingUnconfirmed, isAmbiguous, markAccepted, settleAttempt, waitWhileBusy, type Attempt } from '../lib/bookingAttempts.js';
@@ -135,19 +136,21 @@ export async function completeBooking(client: PoolClient, p: ReturnType<typeof p
     const existing = (await client.query('SELECT * FROM shipments WHERE order_id=$1 AND seller_id=$2', [input.orderId, p.sellerId])).rows[0];
     if (existing && existing.awb === providerBooking.awb) { await settleAttempt(attemptId, 'recorded', undefined, client); return { shipment: existing, replay: true }; } // already recorded
     if (existing || !order || order.state !== 'ready_to_ship') throw mustUndo(Object.assign(new Error('The order changed while the courier was booking it, so that booking is being undone. Nothing was charged.'), { statusCode: 409, code: 'ORDER_CHANGED' }));
-    // The courier has answered: only now take the wallet lock, so two concurrent bookings cannot both spend the same balance.
-    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))', [`wallet:${p.sellerId}`]);
-    const stillShort = await fundsShort(client, p.sellerId, price.totalPaise);
-    if (stillShort) throw mustUndo(noFunds(stillShort)); // another booking used the money while this one was with the courier: nothing may ship unpaid
     const shipment = await client.query(`INSERT INTO shipments (seller_id,order_id,provider_id,service_id,awb,chargeable_weight_g,shipping_charge_paise,quote_snapshot,idempotency_key,destination_pincode,destination_city,promised_delivery_at,pickup_deadline_at) SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,cu.pincode,cu.city,now()+make_interval(days => $10::int),now()+interval '24 hours' FROM orders o JOIN customers cu ON cu.id=o.customer_id WHERE o.id=$2 RETURNING *`, [p.sellerId, input.orderId, selection.provider_id, selection.service_id, providerBooking.awb, Math.max(selection.total_weight_g, 1), price.totalPaise, JSON.stringify({ zone, provider: selection.provider_code, providerShipmentId: providerBooking.providerShipmentId, service: selection.service_code, destinationPincode: selection.destination_pincode, paymentMode: selection.payment_mode, price }), key, promisedDays]);
     await client.query('UPDATE shipments SET provider_shipment_id=$1, routing_code=$3 WHERE id=$2', [providerBooking.providerShipmentId, shipment.rows[0].id, providerBooking.routingCode ?? null]);
     if (providerBooking.pickupHubId) await client.query('INSERT INTO courier_pickup_hubs (warehouse_id,aggregator,seller_id,external_hub_id) SELECT o.warehouse_id,$2,$3,$4 FROM orders o WHERE o.id=$1 ON CONFLICT (warehouse_id, aggregator) DO UPDATE SET external_hub_id=EXCLUDED.external_hub_id', [input.orderId, selection.aggregator, p.sellerId, providerBooking.pickupHubId]);
     await client.query("UPDATE orders SET state='booked',updated_at=now() WHERE id=$1", [input.orderId]);
     await client.query("INSERT INTO shipment_events (shipment_id,state,occurred_at,description,source) VALUES ($1,'booked',now(),'Shipment booked successfully','booking')", [shipment.rows[0].id]);
-    await client.query(`INSERT INTO wallet_entries (seller_id,entry_type,amount_paise,reference_type,reference_id,idempotency_key,description)
-      VALUES ($1,'debit',$2,'shipment',$3,$4,$5)`, [p.sellerId, price.totalPaise, shipment.rows[0].id, `shipment-booking:${key}`, `Shipping charge for ${shipment.rows[0].awb}`]);
     await audit(client, { sellerId: p.sellerId, actorUserId: p.userId, action: 'shipment.booked', targetType: 'shipment', targetId: shipment.rows[0].id, requestId, metadata: { orderId: input.orderId, awb: shipment.rows[0].awb, amount: paiseToAmount(price.totalPaise) } });
     await settleAttempt(attemptId, 'recorded', undefined, client); // in the same transaction as the shipment and the debit
+    // The wallet lock comes LAST: it is held until COMMIT and every booking of this seller queues on it, so only the funds check and the debit run
+    // under it (it used to be taken before all the inserts above, and a 1,000-order batch spent most of its database time waiting for it).
+    // Two concurrent bookings still cannot both spend the same balance: each re-reads it under the lock.
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))', [`wallet:${p.sellerId}`]);
+    const stillShort = await fundsShort(client, p.sellerId, price.totalPaise);
+    if (stillShort) throw mustUndo(noFunds(stillShort)); // another booking used the money while this one was with the courier: nothing may ship unpaid (all of the above rolls back)
+    await client.query(`INSERT INTO wallet_entries (seller_id,entry_type,amount_paise,reference_type,reference_id,idempotency_key,description)
+      VALUES ($1,'debit',$2,'shipment',$3,$4,$5)`, [p.sellerId, price.totalPaise, shipment.rows[0].id, `shipment-booking:${key}`, `Shipping charge for ${shipment.rows[0].awb}`]);
     return { shipment: shipment.rows[0], replay: false };
 }
 
@@ -158,7 +161,7 @@ export async function recordBooking(p: ReturnType<typeof principal>, requestId: 
     invalidateMetrics(p.sellerId); // the new booking shows in this seller's figures at once
     // The label's routing code is fetched AFTER the booking is answered (one courier call fewer while the seller waits); the label page also fills it if this misses.
     const shipmentId = (done as { shipment?: { id?: string } })?.shipment?.id;
-    if (!booking.routingCode && shipmentId) void fillRoutingCodes(p.sellerId, [shipmentId]);
+    if (!booking.routingCode && shipmentId) void inBackground(() => fillRoutingCodes(p.sellerId, [shipmentId], 0)); // background lane: never slows the next bookings of a batch
     return done;
   } catch (e) {
     if ((e as { undoCourier?: boolean }).undoCourier) {
@@ -171,6 +174,7 @@ export async function recordBooking(p: ReturnType<typeof principal>, requestId: 
 
 /** One booking with no connection held during the courier call, so many run at once. Safe to retry: the key makes it idempotent and one order has one open attempt. */
 async function bookDetachedInner(p: ReturnType<typeof principal>, requestId: string, input: z.infer<typeof bookingInput>, key: string, resolveOpen = true): Promise<{ shipment: Record<string, unknown>; replay: boolean }> {
+  const t0 = Date.now();
   const prep = await withSellerTransaction(p.sellerId, async (client) => {
     const ready = await prepareBooking(client, p, input, key);
     if (ready.replay) return ready;
@@ -197,6 +201,7 @@ async function bookDetachedInner(p: ReturnType<typeof principal>, requestId: str
   }
   if (begun.kind === 'resume') return recordBooking(p, requestId, begun.attempt.context as unknown as BookingContext, begun.attempt.id, attemptBooking(begun.attempt));
   let booking: CourierBookingResult;
+  const t1 = Date.now();
   try { booking = await callCourier(ctx); }
   catch (e) {
     if (!isAmbiguous(e)) { await settleAttempt(begun.id, 'refused', (e as Error).message); throw e; }
@@ -204,8 +209,12 @@ async function bookDetachedInner(p: ReturnType<typeof principal>, requestId: str
     console.error(JSON.stringify({ evt: 'booking.outcome_unknown', orderId: input.orderId, reason: ((e as { detail?: string }).detail ?? (e as Error).message).slice(0, 200) }));
     throw bookingOutcomeUnknown(); // neither failed nor booked: the reconciler finds out
   }
+  const t2 = Date.now();
   await markAccepted(begun.id, booking);
-  return recordBooking(p, requestId, ctx, begun.id, booking);
+  const done = await recordBooking(p, requestId, ctx, begun.id, booking);
+  // Where a booking's time goes: our side before the courier, the courier, our side after it. Read with: docker compose logs worker | grep booking.timing
+  console.log(JSON.stringify({ evt: 'booking.timing', prepareMs: t1 - t0, courierMs: t2 - t1, recordMs: Date.now() - t2 }));
+  return done;
 }
 const attemptBooking = (a: Attempt): CourierBookingResult => ({ awb: a.awb!, providerShipmentId: a.provider_shipment_id ?? a.awb!, labelAvailable: true, routingCode: a.routing_code ?? undefined, pickupHubId: a.pickup_hub_id ?? undefined });
 async function alreadyBooked(sellerId: string, orderId: string) {
@@ -342,16 +351,15 @@ export const cancelShipment = async (p: ReturnType<typeof principal>, shipmentId
 };
 
 /** Shipments booked before routing codes were stored (or whose booking answer had none): ask the aggregator once and remember the answer. Best effort, bounded to 6 s. */
-async function fillRoutingCodes(sellerId: string, shipmentIds: string[]): Promise<void> {
+/** waitMs > 0: give up after that long (the label page is waiting); 0: take as long as it takes (background, after a booking). */
+async function fillRoutingCodes(sellerId: string, shipmentIds: string[], waitMs = 6000): Promise<void> {
   try {
     const missing = await withSellerTransaction(sellerId, async (client) => (await client.query<{ id: string; psid: string; aggregator: string; code: string }>(
       `SELECT s.id, s.provider_shipment_id AS psid, cp.aggregator, cp.code FROM shipments s JOIN courier_providers cp ON cp.id = s.provider_id
        WHERE s.seller_id = $1 AND s.id = ANY($2::uuid[]) AND s.routing_code IS NULL AND s.provider_shipment_id IS NOT NULL AND cp.aggregator IS NOT NULL AND s.state <> 'cancelled' LIMIT 50`, [sellerId, shipmentIds])).rows);
     if (!missing.length) return;
-    const found = await Promise.race([
-      Promise.all(missing.map(async (m) => ({ id: m.id, code: await courierAdapter(m.aggregator, m.code).routingCode?.(m.psid).catch(() => null) ?? null }))),
-      new Promise<{ id: string; code: string | null }[]>((resolve) => setTimeout(() => resolve([]), 6000)),
-    ]);
+    const lookups = Promise.all(missing.map(async (m) => ({ id: m.id, code: await courierAdapter(m.aggregator, m.code).routingCode?.(m.psid).catch(() => null) ?? null })));
+    const found = waitMs > 0 ? await Promise.race([lookups, new Promise<{ id: string; code: string | null }[]>((resolve) => setTimeout(() => resolve([]), waitMs))]) : await lookups;
     const hits = found.filter((f) => f.code);
     if (hits.length) await withSellerTransaction(sellerId, async (client) => { for (const h of hits) await client.query('UPDATE shipments SET routing_code = $2 WHERE id = $1 AND seller_id = $3 AND routing_code IS NULL', [h.id, h.code, sellerId]); });
   } catch (e) { console.error('routing code lookup failed', e); }

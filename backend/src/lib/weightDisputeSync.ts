@@ -1,4 +1,5 @@
 import type { PoolClient } from 'pg';
+import { inBackground } from '../couriers/aggregatorLimiter.js';
 import { db, withTransaction } from '../db/client.js';
 import { config } from '../config.js';
 import { PLUGINS } from '../couriers/aggregators/index.js';
@@ -140,7 +141,8 @@ export function startWeightDisputeSync(log: Log) {
   let running = false;
   const tick = async () => {
     if (running) return; running = true;
-    try { const r = await syncWeightDisputes(log); if (r.created || r.settled || r.courierOnly.count) log.info(`Weight disputes: ${r.created} new, ${r.settled} settled (${r.read} read, ${r.unmatched.length} not ours)${r.courierOnly.count ? `; ${r.courierOnly.count} cost NEXGO ${(r.courierOnly.paise / 100).toFixed(2)} (sellers owe nothing)` : ''}`); }
+    try { const r = await inBackground(() => syncWeightDisputes(log)); // never takes a courier-call slot a booking is waiting for
+      if (r.created || r.settled || r.courierOnly.count) log.info(`Weight disputes: ${r.created} new, ${r.settled} settled (${r.read} read, ${r.unmatched.length} not ours)${r.courierOnly.count ? `; ${r.courierOnly.count} cost NEXGO ${(r.courierOnly.paise / 100).toFixed(2)} (sellers owe nothing)` : ''}`); }
     catch (error) { log.error(error, 'Weight dispute sync failed'); }
     finally { running = false; }
   };

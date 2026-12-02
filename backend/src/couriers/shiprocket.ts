@@ -124,7 +124,7 @@ export class ShiprocketAdapter implements CourierAdapter {
     if (res.ok) { aggregatorLimiter.ok(); return json; }
     if (res.status === 401 && attempt < 1) { tokens.delete(this.tokenKey); return this.call(method, path, body, attempt + 1); } // the token expired: log in again once
     if (res.status === 502 || res.status === 503 || res.status === 504) {
-      aggregatorLimiter.tooMany();
+      aggregatorLimiter.strained();
       if (method === 'GET' && attempt < 2) { await sleep(400 + Math.floor(Math.random() * 600)); return this.call(method, path, body, attempt + 1); }
     }
     if (res.status === 429) {
