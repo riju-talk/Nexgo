@@ -65,21 +65,22 @@ disputes = [
   dispute('LSW-F', F.awb, 'PENDING', 0.25, 1, 97.35),           // flat price, Rs 0 per extra weight: the seller owes nothing, the courier still holds Rs 97.35 from NEXGO
 ];
 let r = await sync();
-T('Sync reads 6 courier disputes: 3 new, 2 skipped, 1 not ours', r.s === 200 && r.j.read === 6 && r.j.created === 3 && r.j.skipped === 2 && r.j.unmatched === 1, JSON.stringify(r.j));
-T('The flat-priced one is reported as a NEXGO cost: 1 dispute, Rs 97.35, and no seller dispute exists for it', r.j.courierOnlyCount === 1 && r.j.courierOnlyPaise === 9735 && !(await row(F)), JSON.stringify({ n: r.j.courierOnlyCount, paise: r.j.courierOnlyPaise }));
+T('Sync reads 6 courier disputes: 4 new, 1 skipped, 1 not ours', r.s === 200 && r.j.read === 6 && r.j.created === 4 && r.j.skipped === 1 && r.j.unmatched === 1, JSON.stringify(r.j));
+const f = await row(F);
+T('The flat-priced one is reported as a NEXGO cost (1 dispute, Rs 97.35) AND shown to the seller: open, 250 g -> 1000 g, extra Rs 0', r.j.courierOnlyCount === 1 && r.j.courierOnlyPaise === 9735 && f?.status === 'open' && f.d === 250 && f.b === 1000 && f.extra === 0 && f.courier === 9735, JSON.stringify({ n: r.j.courierOnlyCount, paise: r.j.courierOnlyPaise, f }));
 let a = await row(A); let b = await row(B); const e = await row(E);
 T('A: open, 500 g -> 1000 g, seller extra Rs 30 from the rate card (courier holds Rs 97.35)', a?.status === 'open' && a.d === 500 && a.b === 1000 && a.extra === 3000 && a.basis === 'rate_card' && a.courier === 9735 && a.external_ref === 'LSW-A', JSON.stringify(a));
 T('B (returned): forward Rs 60 + return leg Rs 50 = Rs 110', b?.extra === 11000 && b.basis === 'rate_card', JSON.stringify(b));
 T('C (no discrepancy) creates nothing', !(await row(C)));
 T('E (no rate row): the courier amount Rs 97.35, marked as such', e?.extra === 9735 && e.basis === 'courier_amount', JSON.stringify(e));
 const list = await seller('GET', '/v1/weight-disputes?group=pending');
-T('The seller sees 3 pending disputes', list.s === 200 && list.j.total === 3, JSON.stringify(list.j?.total));
+T('The seller sees 4 pending disputes (the Rs 0 one included)', list.s === 200 && list.j.total === 4, JSON.stringify(list.j?.total));
 const notes = (await db.query("SELECT count(*)::int AS n FROM seller_notifications WHERE seller_id = $1 AND kind = 'weight'", [sellerId])).rows[0].n;
-T('The seller got one notification per new dispute', notes === 3, String(notes));
+T('The seller got one notification per new dispute', notes === 4, String(notes));
 const st = await seller('GET', '/v1/weight-disputes/stats');
-T('The page counters (stats) read 3 needing action and Rs 237.35 on hold', st.s === 200 && Number(st.j.open_count) === 3 && Number(st.j.total_held_paise) === 23735, JSON.stringify(st.j).slice(0, 200));
+T('The page counters (stats) read 4 needing action and Rs 237.35 on hold', st.s === 200 && Number(st.j.open_count) === 4 && Number(st.j.total_held_paise) === 23735, JSON.stringify(st.j).slice(0, 200));
 r = await sync();
-T('Syncing again creates nothing new', r.j.created === 0 && r.j.settled === 0, JSON.stringify(r.j));
+T('Syncing again creates nothing new and still reports the Rs 0 one as a NEXGO cost', r.j.created === 0 && r.j.settled === 0 && r.j.courierOnlyCount === 1 && r.j.courierOnlyPaise === 9735, JSON.stringify(r.j));
 
 // 2. the seller disputes A, accepts E
 if (!(await row(A))) { console.log(out.join('\n')); console.log('\nstopped: no dispute was created for A'); process.exit(1); }
@@ -91,11 +92,12 @@ const d2 = await seller('POST', `/v1/weight-disputes/${eId}/action`, { action: '
 T('Seller accepts E and pays Rs 97.35 once', d2.s === 200 && (await debits(E)).paise === 9735 && (await debits(E)).n === 1, JSON.stringify(await debits(E)));
 
 // 3. the courier settles: A won (back to 500 g), B lost, E lost (already accepted)
-disputes = [dispute('LSW-A', A.awb, 'RESOLVED', 0.5, 0.5), dispute('LSW-B', B.awb, 'CLOSED', 0.5, 1.5, 120, 80), dispute('LSW-E', E.awb, 'CLOSED', 0.5, 1, 97.35)];
+disputes = [dispute('LSW-A', A.awb, 'RESOLVED', 0.5, 0.5), dispute('LSW-B', B.awb, 'CLOSED', 0.5, 1.5, 120, 80), dispute('LSW-E', E.awb, 'CLOSED', 0.5, 1, 97.35), dispute('LSW-F', F.awb, 'CLOSED', 0.25, 1, 97.35)];
 r = await sync();
 a = await row(A); b = await row(B);
 T('A won: nothing debited', a.status === 'won' && (await debits(A)).n === 0, JSON.stringify({ a, d: await debits(A) }));
 T('B lost: Rs 110 debited once', b.status === 'lost' && (await debits(B)).paise === 11000 && (await debits(B)).n === 1, JSON.stringify({ b, d: await debits(B) }));
+T('F (Rs 0 on the rate card) lost at the courier: closed, nothing debited', (await row(F)).status === 'lost' && (await debits(F)).n === 0, JSON.stringify({ f: await row(F), d: await debits(F) }));
 T('E stays accepted and is not charged a second time', (await row(E)).status === 'accepted' && (await debits(E)).n === 1, JSON.stringify(await debits(E)));
 await sync();
 T('Another sync after settling debits nothing more', (await debits(B)).n === 1 && (await debits(E)).n === 1);
