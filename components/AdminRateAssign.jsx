@@ -33,6 +33,7 @@ export default function AdminRateAssign({ sellerId, mode, mobile }) {
   const [cardName, setCardName] = useState('');
   const [busy, setBusy] = useState(false);
   const [copyFrom, setCopyFrom] = useState(''); const [cards, setCards] = useState([]);
+  const [fetching, setFetching] = useState(false);
 
   const load = useCallback(async () => {
     setError(null);
@@ -47,6 +48,31 @@ export default function AdminRateAssign({ sellerId, mode, mobile }) {
     } catch (e) { setError(e); }
   }, [sellerId]);
   useEffect(() => { load(); }, [load]); // eslint-disable-line react-hooks/set-state-in-effect -- async fetch; state is set after the await
+  // Fetch couriers: asks every connected aggregator (Shiprocket, Lorrigo, ...) which courier services it offers and adds the missing ones
+  // (POST /v1/admin/aggregators/:id/import-couriers, same as Admin > Integrations). Only the courier list is refreshed afterwards, so the
+  // configurations being edited here are kept.
+  const fetchCouriers = async () => {
+    setFetching(true);
+    const notes = [];
+    try {
+      const list = (await adminApi.aggregators()).items ?? [];
+      const usable = list.filter((a) => a.configured && a.capabilities?.listServices);
+      if (!usable.length) { showToast('No courier aggregator is connected. Add its keys on Admin > Integrations first.'); return; }
+      for (const a of usable) {
+        try {
+          const r = await apiFetch(`/v1/admin/aggregators/${a.id}/import-couriers`, { method: 'POST', body: {} });
+          notes.push(`${a.label}: ${r.offered} offered, ${r.newServices} new`);
+        } catch (e) { notes.push(`${a.label}: ${e instanceof ApiError ? e.message : 'could not be read'}`); }
+      }
+      const x = await apiFetch(`/v1/admin/sellers/${sellerId}/rate-setup`);
+      setSetup((old) => (old ? { ...old, services: x.services } : x));
+      setOffered((old) => ({ ...Object.fromEntries(x.services.map((sv) => [sv.id, { on: sv.access_state === 'enabled', cod: !!sv.cod_enabled }])), ...old }));
+      showToast(`Couriers refreshed. ${notes.join(' · ')}`);
+    } catch (e) {
+      showToast(e instanceof ApiError ? e.message : 'Couriers could not be fetched.');
+    } finally { setFetching(false); }
+  };
+
   useEffect(() => { if (assign) apiFetch('/v1/admin/rate-cards').then((d) => setCards(d.items || [])).catch(() => {}); }, [assign]);
 
   const byProvider = useMemo(() => {
@@ -152,7 +178,10 @@ export default function AdminRateAssign({ sellerId, mode, mobile }) {
         <div style={{ padding: '26px 30px 30px' }}>
           <div style={{ display: 'flex', gap: 12, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', marginBottom: 20 }}>
             <h2 style={{ margin: 0, fontSize: 26, color: 'var(--ops-heading)' }}>Shipping Rate Configuration</h2>
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
             <button type="button" onClick={addConfig} style={{ height: 46, padding: '0 24px', borderRadius: 12, border: '2px solid var(--ac, #3877fc)', background: 'transparent', color: 'var(--ac, #3877fc)', fontWeight: 740, fontSize: 15, cursor: 'pointer' }}>+&nbsp; Add New Configuration</button>
+            <Btn disabled={fetching} onClick={fetchCouriers}>{fetching ? 'Fetching couriers… (up to a minute)' : '⟳ Fetch couriers'}</Btn>
+            </div>
           </div>
 
           <div style={{ fontSize: 12.5, color: 'var(--ops-muted)', lineHeight: 1.6 }}>Need a special rate for a weight band such as 2 kg? Add another configuration for the same courier, set <b>Weight (kg)</b> to 2, and open <b>COD charges and weight slab start</b> to choose from which weight that band begins (for example 1.5 kg). Parcels at or above that start weight use this configuration; lighter parcels keep using the earlier one.</div>

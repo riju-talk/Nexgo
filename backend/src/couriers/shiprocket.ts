@@ -153,10 +153,10 @@ export class ShiprocketAdapter implements CourierAdapter {
       seen.set(key, { id: key, name: label, type: String(type ?? '').toLowerCase() });
     };
     let firstError: unknown = null;
-    // Metro, tier-2, North-East, J&K and remote lanes; prepaid and COD; every common weight band (Shiprocket lists couriers such as "Amazon Shipping Surface 5kg" only for parcels in their band).
+    // Metro, tier-2, North-East, J&K and remote lanes; prepaid and COD; every common weight band from 250 g (Shiprocket lists couriers such as "Delhivery 250gm" or "Amazon Shipping Surface 5kg" only for parcels in their band).
     const lanes: [string, string][] = [['110001', '400001'], ['400001', '560001'], ['700001', '110001'], ['600001', '500001'], ['380001', '302001'], ['226001', '781001'], ['411001', '180001'], ['560001', '682001'], ['122001', '744101'], ['452001', '831001'], ['110001', '110020'], ['400001', '400070'], ['560001', '560100'], ['110001', '122001'], ['500001', '530001'], ['302001', '342001']]; // incl. within-city and within-state lanes
     const checks: string[] = [];
-    for (const [from, to] of lanes) for (const cod of [0, 1]) for (const weight of [0.5, 1, 2, 5, 10, 20]) checks.push(`/courier/serviceability/?pickup_postcode=${from}&delivery_postcode=${to}&weight=${weight}&cod=${cod}`);
+    for (const [from, to] of lanes) for (const cod of [0, 1]) for (const weight of [0.25, 0.5, 1, 2, 5, 10, 20]) checks.push(`/courier/serviceability/?pickup_postcode=${from}&delivery_postcode=${to}&weight=${weight}&cod=${cod}`);
     for (let k = 0; k < checks.length; k += 6) {
       await Promise.all(checks.slice(k, k + 6).map(async (path) => {
         try { for (const c of availableCouriers(await this.call('GET', path))) add(c.courier_company_id, c.courier_name, Number(c.mode) === 1 ? 'air' : 'surface'); }
