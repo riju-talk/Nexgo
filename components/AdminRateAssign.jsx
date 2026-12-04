@@ -5,11 +5,13 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { adminApi, apiFetch, ApiError } from '@/lib/api';
 import { useAppState } from '@/lib/AppStateContext';
+import CourierPicker from '@/components/CourierPicker';
 import { ZONES, toPaise, kgToG, slabsFromRates, blankSlab, nextSlabStartKg, validateSlabs, buildRatePayload } from '@/lib/rateConfig';
 
 const CARD = { background: 'var(--ops-surface)', border: '1px solid var(--ops-border)', borderRadius: 12, boxShadow: 'var(--ops-shadow)' };
 const FIELD = { height: 34, boxSizing: 'border-box', border: '1px solid var(--ops-border)', borderRadius: 8, padding: '0 9px', background: 'var(--ops-surface)', color: 'var(--ops-text)', fontSize: 13, width: '100%' };
 const TH = { padding: '8px 10px', textAlign: 'center', fontSize: 11, fontWeight: 760, letterSpacing: '.05em', textTransform: 'uppercase', color: 'var(--ops-muted)', background: 'var(--ops-surface-2, #f6f8fc)' };
+const COURIER_COL = 220; // fixed: a long courier name must never widen the column or the configuration card
 const dateOnly = (v) => (v ? new Date(v).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '');
 const errText = (e, fallback) => (e instanceof ApiError ? e.message : fallback);
 
@@ -156,7 +158,7 @@ export default function AdminRateAssign({ sellerId, mode, mobile }) {
   }
 
   // ---------- assign: editor (same layout as SwiftCourier's "Shipping Rate Configuration") ----------
-  const IN = { ...FIELD, height: 46, textAlign: 'center', padding: '0 6px', minWidth: 64, borderRadius: 12 };
+  const IN = { ...FIELD, height: 46, textAlign: 'center', padding: '0 6px', minWidth: 56, borderRadius: 12 };
   const SUB = { padding: '10px 4px 0', textAlign: 'center', fontSize: 12.5, color: 'var(--ops-muted)', fontWeight: 500 };
   const services = setup.services;
   const addConfig = () => setSlabs((all) => [...all, blankSlab('')]);
@@ -195,28 +197,25 @@ export default function AdminRateAssign({ sellerId, mode, mobile }) {
                   <button type="button" aria-label={`Remove configuration ${n + 1}`} onClick={() => setSlabs((all) => all.filter((x) => x.key !== s.key))} style={{ width: 36, height: 36, borderRadius: '50%', border: 'none', background: '#FDECEC', color: '#D93636', fontSize: 15, fontWeight: 800, cursor: 'pointer' }}>✕</button>
                 </div>
                 <div style={{ overflowX: 'auto' }}>
-                  <table style={{ borderCollapse: 'collapse', minWidth: 1100, width: '100%' }}>
+                  <table style={{ borderCollapse: 'collapse', minWidth: 1060, width: '100%' }}>
                     <thead>
                       <tr>
-                        <th style={{ ...TH, textAlign: 'left', minWidth: 190 }}>Courier</th><th style={{ ...TH, minWidth: 80 }}>Mode</th><th style={{ ...TH, minWidth: 130 }}>Weight (kg)</th>
+                        <th style={{ ...TH, textAlign: 'left', width: COURIER_COL, minWidth: COURIER_COL, maxWidth: COURIER_COL }}>Courier</th><th style={{ ...TH, minWidth: 80 }}>Mode</th><th style={{ ...TH, minWidth: 100 }}>Weight (kg)</th>
                         {ZONES.map(([z, zl]) => <th key={z} colSpan={2} style={TH}>{zoneHead(zl)}</th>)}
                       </tr>
                     </thead>
                     <tbody>
                       <tr><td colSpan={3} />{ZONES.map(([z]) => [<td key={`${z}f`} style={SUB}>Fwd</td>, <td key={`${z}r`} style={SUB}>RTO</td>])}</tr>
                       <tr>
-                        <td style={{ padding: '6px 10px 4px' }}>
-                          <select style={{ ...IN, textAlign: 'left', width: '100%' }} value={s.serviceId} onChange={(e) => pickCourier(s.key, e.target.value)}>
-                            <option value="">Courier</option>
-                            {services.filter((x) => !modeBy[s.key] || x.type === modeBy[s.key] || x.id === s.serviceId).map((x) => <option key={x.id} value={x.id}>{x.provider_name} · {x.name}{x.aggregator ? ` · via ${x.aggregator}` : ""}</option>)}
-                          </select>
+                        <td style={{ padding: '6px 10px 4px', width: COURIER_COL, minWidth: COURIER_COL, maxWidth: COURIER_COL }}>
+                          <CourierPicker services={services.filter((x) => !modeBy[s.key] || x.type === modeBy[s.key] || x.id === s.serviceId)} value={s.serviceId} onChange={(id) => pickCourier(s.key, id)} />
                           {/* Kept next to the courier (it used to sit in the collapsed section below, so couriers were saved as prepaid only by mistake). */}
                           {svc && (svc.supports_cod
                             ? <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 12, marginTop: 6, cursor: 'pointer', fontWeight: 700, color: offered[svc.id]?.cod ? '#137D50' : '#9B6500' }}><input type="checkbox" checked={!!offered[svc.id]?.cod} onChange={(e) => setOffered((o) => ({ ...o, [svc.id]: { ...o[svc.id], on: true, cod: e.target.checked } }))} /> {offered[svc.id]?.cod ? 'COD allowed' : 'Prepaid only: tick to allow COD'}</label>
                             : <small style={{ display: 'block', marginTop: 6, fontSize: 11.5, color: '#9B6500' }}>This courier does not take COD (prepaid only)</small>)}
                         </td>
                         <td rowSpan={2} style={{ padding: '6px 10px', verticalAlign: 'middle' }}><select aria-label="Air or surface" title="Pick Air or Surface to narrow the courier list" style={{ ...IN, fontSize: 12, width: 92, margin: '0 auto', display: 'block' }} value={modeBy[s.key] ?? svc?.type ?? ''} onChange={(e) => setModeBy((m) => ({ ...m, [s.key]: e.target.value }))}><option value="">All modes</option>{[...new Set(['surface', 'air', ...services.map((x) => x.type)])].map((t) => <option key={t} value={t}>{String(t).replace(/^./, (c) => c.toUpperCase())}</option>)}</select></td>
-                        <td rowSpan={2} style={{ padding: '6px 10px', verticalAlign: 'middle' }}><input aria-label="Weight in kg" style={{ ...IN, width: 110, margin: '0 auto', display: 'block' }} inputMode="decimal" value={s.baseKg} onChange={(e) => patchSlab(s.key, { baseKg: e.target.value })} /></td>
+                        <td rowSpan={2} style={{ padding: '6px 10px', verticalAlign: 'middle' }}><input aria-label="Weight in kg" style={{ ...IN, width: 84, margin: '0 auto', display: 'block' }} inputMode="decimal" value={s.baseKg} onChange={(e) => patchSlab(s.key, { baseKg: e.target.value })} /></td>
                         {ZONES.map(([z, zl]) => [
                           <td key={`${z}f`} style={{ padding: '6px 4px 4px' }}><input aria-label={`${zl} forward first weight`} style={IN} inputMode="decimal" value={s.zones[z].fwdBase} onChange={(e) => patchCell(s.key, z, 'fwdBase', e.target.value)} /></td>,
                           <td key={`${z}r`} style={{ padding: '6px 4px 4px' }}><input aria-label={`${zl} RTO first weight`} style={IN} inputMode="decimal" value={s.zones[z].rtoBase} onChange={(e) => patchCell(s.key, z, 'rtoBase', e.target.value)} /></td>,
