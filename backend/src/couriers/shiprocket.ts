@@ -139,31 +139,23 @@ export class ShiprocketAdapter implements CourierAdapter {
   }
 
   /**
-   * Every courier service this Shiprocket account can actually BOOK: the couriers that come back in Shiprocket's price checks
-   * (GET /courier/serviceability/) over many lanes, both payment modes and every common weight band ("Amazon Shipping Surface 5kg"
-   * only appears for parcels in its band). Booking refuses a courier the price check does not offer, so couriers that are only on
-   * Shiprocket's general list (GET /courier/courierListWithCounts: 54 domestic of 172 on 2026-11-30, of which 34 were bookable) are left out.
-   * Reverse (return pickup), hyperlocal and international services are left out.
+   * Every domestic courier switched on for this Shiprocket account, from ONE call: GET /courier/courierListWithCounts (the same list
+   * as Shiprocket's Courier panel). Read live on 2026-12-04: 177 couriers; `service_type` 1 = domestic (55), 0 = international, 2 = reverse,
+   * 3 = hyperlocal; `status` 0 = active (156, the same set `?type=active` returns; all 36 couriers seen in price checks have it), 1 = switched off
+   * (e.g. Blue Dart, India Post Speed Post on this account); `mode` 1 = air.
+   * This used to sweep 224 price checks (GET /courier/serviceability/) and ran past the 60 s proxy limit, so Fetch couriers failed.
+   * Being listed does not promise every lane: booking still runs Shiprocket's price check and refuses, with the reason, a courier it does not offer.
+   * Left out: international, reverse, hyperlocal, switched-off couriers and Ecom Express (listed active but never offered; removed from pick-lists).
    */
   async listServices(): Promise<{ id: string; name: string; type: string }[]> {
     const seen = new Map<string, { id: string; name: string; type: string }>();
-    const add = (id: unknown, name: unknown, type: unknown) => {
-      const key = String(id ?? '').trim(); const label = String(name ?? '').trim();
-      if (!key || !label || seen.has(key) || /reverse|rvp|return|international|intl/i.test(label)) return;
-      seen.set(key, { id: key, name: label, type: String(type ?? '').toLowerCase() });
-    };
-    let firstError: unknown = null;
-    // Metro, tier-2, North-East, J&K and remote lanes; prepaid and COD; every common weight band from 250 g (Shiprocket lists couriers such as "Delhivery 250gm" or "Amazon Shipping Surface 5kg" only for parcels in their band).
-    const lanes: [string, string][] = [['110001', '400001'], ['400001', '560001'], ['700001', '110001'], ['600001', '500001'], ['380001', '302001'], ['226001', '781001'], ['411001', '180001'], ['560001', '682001'], ['122001', '744101'], ['452001', '831001'], ['110001', '110020'], ['400001', '400070'], ['560001', '560100'], ['110001', '122001'], ['500001', '530001'], ['302001', '342001']]; // incl. within-city and within-state lanes
-    const checks: string[] = [];
-    for (const [from, to] of lanes) for (const cod of [0, 1]) for (const weight of [0.25, 0.5, 1, 2, 5, 10, 20]) checks.push(`/courier/serviceability/?pickup_postcode=${from}&delivery_postcode=${to}&weight=${weight}&cod=${cod}`);
-    for (let k = 0; k < checks.length; k += 6) {
-      await Promise.all(checks.slice(k, k + 6).map(async (path) => {
-        try { for (const c of availableCouriers(await this.call('GET', path))) add(c.courier_company_id, c.courier_name, Number(c.mode) === 1 ? 'air' : 'surface'); }
-        catch (e) { firstError = firstError ?? e; }
-      }));
+    for (const c of courierList(await this.call('GET', '/courier/courierListWithCounts'))) {
+      const id = String(c.id ?? '').trim(); const name = String(c.name ?? '').trim();
+      if (!id || !name || seen.has(id)) continue;
+      if (Number(c.service_type) !== 1 || Number(c.status) !== 0 || Number(c.is_hyperlocal) === 1) continue;
+      if (/reverse|rvp|return|international|intl|\becom\b/i.test(name)) continue;
+      seen.set(id, { id, name, type: Number(c.mode) === 1 ? 'air' : 'surface' });
     }
-    if (!seen.size && firstError) throw firstError;
     return [...seen.values()].sort((a, b) => a.name.localeCompare(b.name));
   }
 

@@ -158,13 +158,13 @@ return { adminLogin };
 })();
 const adm = await adminClient.adminLogin('admin@nexgo.in', 'Admin@456');
 const imp1 = await adm.c('POST', '/v1/admin/aggregators/shiprocket/import-couriers', {});
-const rows = (await db.query("SELECT s.external_service_id, s.service_provider FROM courier_services s JOIN courier_providers p ON p.id = s.provider_id WHERE p.aggregator = 'shiprocket' AND s.display_name LIKE 'Fake Courier%'")).rows;
+const rows = (await db.query("SELECT s.external_service_id, s.service_provider FROM courier_services s JOIN courier_providers p ON p.id = s.provider_id WHERE p.aggregator = 'shiprocket' AND s.external_service_id = '900'")).rows;
 T('Import couriers creates the Shiprocket courier services (labelled Shiprocket, id = courier_company_id)', imp1.s === 200 && imp1.j.offered >= 1 && rows.length >= 1 && rows.every((r) => r.service_provider === 'Shiprocket'), JSON.stringify([imp1.s, imp1.j, rows.length]));
 const imp2 = await adm.c('POST', '/v1/admin/aggregators/shiprocket/import-couriers', {});
 T('Importing again adds nothing new', imp2.s === 200 && imp2.j.newServices === 0 && imp2.j.newProviders === 0, JSON.stringify(imp2.j));
 const listed = (await db.query("SELECT s.display_name AS name, s.code FROM courier_services s JOIN courier_providers p ON p.id = s.provider_id WHERE p.aggregator = 'shiprocket' AND s.code IN ('blue-dart-air-900', 'aramex-worldwide-901', 'delhivery-back-surface-902')")).rows;
-T("Fetch couriers adds only couriers Shiprocket's price check offers: Blue Dart Air (only on the general courier list) is not added", !listed.some((r) => r.name === 'Blue Dart Air'), JSON.stringify(listed));
-T('International and reverse services on the general list are not added either', !listed.some((r) => r.name !== 'Blue Dart Air'), JSON.stringify(listed));
+T("Fetch couriers adds every active domestic courier on Shiprocket's courier list (Blue Dart Air)", listed.some((r) => r.name === 'Blue Dart Air'), JSON.stringify(listed));
+T('International and reverse services on the list are not added', !listed.some((r) => r.name !== 'Blue Dart Air'), JSON.stringify(listed));
 const seeded = (await db.query("SELECT count(*)::int AS n FROM courier_services s JOIN courier_providers p ON p.id = s.provider_id WHERE p.aggregator = 'shiprocket' AND s.code IN ('amazon-shipping-surface-2kg-32', 'delhivery-surface-43', 'xpressbees-surface-5kg-25')")).rows[0].n;
 T('The bookable Shiprocket couriers are there after migrating (migration 0080)', seeded === 3, String(seeded));
 

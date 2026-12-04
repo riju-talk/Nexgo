@@ -190,11 +190,20 @@ describe('Shiprocket adapter: cancel, balance, services, tracking', () => {
     expect(await new ShiprocketAdapter('api-t@example.com', 'pw', 'https://sr-t.test').balance()).toBeNull();
   });
 
-  it('lists courier services from the serviceability call on several lanes, without duplicates', async () => {
-    fakeShiprocket(happy({ 'GET /courier/serviceability/': () => json({ data: { available_courier_companies: [{ courier_company_id: 10, courier_name: 'Delhivery Surface' }, { courier_company_id: 11, courier_name: 'Xpressbees' }] } }) }));
+  it('lists active domestic couriers from ONE courier-list call (no price-check sweep)', async () => {
+    const calls = fakeShiprocket(happy({ 'GET /courier/courierListWithCounts': () => json({ courier_data: [
+      { id: 43, name: 'Delhivery Surface', status: 0, mode: 0, service_type: 1, is_hyperlocal: 0 },
+      { id: 10, name: 'Delhivery Air', status: 0, mode: 1, service_type: 1, is_hyperlocal: 0 },
+      { id: 10, name: 'Delhivery Air', status: 0, mode: 1, service_type: 1, is_hyperlocal: 0 },
+      { id: 1, name: 'Blue Dart Air', status: 1, mode: 1, service_type: 1, is_hyperlocal: 0 },
+      { id: 14, name: 'Ecom Express Surface', status: 0, mode: 0, service_type: 1, is_hyperlocal: 0 },
+      { id: 381, name: 'SRX Premium', status: 0, mode: 1, service_type: 0, is_hyperlocal: 0 },
+      { id: 8, name: 'Delhivery Reverse Surface', status: 0, mode: 0, service_type: 2, is_hyperlocal: 0 },
+      { id: 900, name: 'Quick Bike', status: 0, mode: 0, service_type: 3, is_hyperlocal: 1 },
+    ] }) }));
     const list = await new ShiprocketAdapter('api-u@example.com', 'pw', 'https://sr-u.test').listServices();
-    expect(list.map((s) => s.id).sort()).toEqual(['10', '11']);
-    expect(list.find((s) => s.id === '10')!.name).toBe('Delhivery Surface');
+    expect(list).toEqual([{ id: '10', name: 'Delhivery Air', type: 'air' }, { id: '43', name: 'Delhivery Surface', type: 'surface' }]);
+    expect(calls.filter((c) => c.path.startsWith('/courier/')).map((c) => c.path)).toEqual(['/courier/courierListWithCounts']);
   });
 
   it('asks for tracking per AWB', async () => {

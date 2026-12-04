@@ -180,7 +180,7 @@ export default function AdminRateAssign({ sellerId, mode, mobile }) {
             <h2 style={{ margin: 0, fontSize: 26, color: 'var(--ops-heading)' }}>Shipping Rate Configuration</h2>
             <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
             <button type="button" onClick={addConfig} style={{ height: 46, padding: '0 24px', borderRadius: 12, border: '2px solid var(--ac, #3877fc)', background: 'transparent', color: 'var(--ac, #3877fc)', fontWeight: 740, fontSize: 15, cursor: 'pointer' }}>+&nbsp; Add New Configuration</button>
-            <Btn disabled={fetching} onClick={fetchCouriers}>{fetching ? 'Fetching couriers… (up to a minute)' : '⟳ Fetch couriers'}</Btn>
+            <Btn disabled={fetching} onClick={fetchCouriers}>{fetching ? 'Fetching couriers…' : '⟳ Fetch couriers'}</Btn>
             </div>
           </div>
 
