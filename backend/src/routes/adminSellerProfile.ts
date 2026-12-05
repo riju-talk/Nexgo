@@ -191,14 +191,17 @@ export async function adminSellerProfileRoutes(app: FastifyInstance) {
     return { seller: seller.rows[0], services: services.rows, card: card.rows[0] ?? null, rates };
   });
 
-  // Every active card that can be copied onto a seller (platform courier-cost card excluded).
+  // Every active card that can be copied onto a seller. The platform courier-cost card comes first, marked platform: true (copying it sells at cost).
   app.get('/v1/admin/rate-cards', { preHandler: requirePlatformAdmin }, async () => {
     const result = await db.query(
       `SELECT DISTINCT ON (rc.seller_id) rc.id, rc.name, rc.effective_from, s.legal_name AS seller_name, s.nexgo_code
        FROM rate_cards rc JOIN sellers s ON s.id = rc.seller_id WHERE rc.state = 'active'
        ORDER BY rc.seller_id, rc.effective_from DESC, rc.created_at DESC`,
     );
-    return { items: result.rows };
+    const cost = await db.query(
+      `SELECT id, name, effective_from, true AS platform FROM rate_cards WHERE seller_id IS NULL AND state = 'active' ORDER BY effective_from DESC, created_at DESC LIMIT 1`,
+    );
+    return { items: [...cost.rows, ...result.rows] };
   });
 
   app.post('/v1/admin/sellers/:sellerId/assign-rate-card', { preHandler: [requirePlatformAdmin, requireCommercialAdmin] }, async (request, reply) => {
@@ -208,7 +211,7 @@ export async function adminSellerProfileRoutes(app: FastifyInstance) {
     try {
       await client.query('BEGIN');
       const source = await client.query<{ name: string; seller_id: string | null }>(`SELECT name, seller_id FROM rate_cards WHERE id = $1 AND state = 'active'`, [sourceRateCardId]);
-      if (!source.rows[0] || source.rows[0].seller_id === null) { await client.query('ROLLBACK'); return reply.code(404).send({ error: 'RATE_CARD_NOT_FOUND' }); }
+      if (!source.rows[0]) { await client.query('ROLLBACK'); return reply.code(404).send({ error: 'RATE_CARD_NOT_FOUND' }); }
       // A new immutable card: in-flight shipments keep the price they were booked at.
       const card = await client.query<{ id: string }>(
         `INSERT INTO rate_cards (seller_id, name, state, effective_from, created_by) VALUES ($1, $2, 'active', now(), $3) RETURNING id`,

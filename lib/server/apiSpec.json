@@ -4465,8 +4465,8 @@
     "tags": [
      "Admin · Rate cards"
     ],
-    "summary": "Every active card that can be copied onto a seller (platform courier-cost card excluded).",
-    "description": "Needs a **platform admin** session (you are signed in as one on this page).\n\nSource: `backend/src/routes/adminSellerProfile.ts:195`",
+    "summary": "Every active card that can be copied onto a seller. The platform courier-cost card comes first, marked platform: true (copying it sells at c",
+    "description": "Every active card that can be copied onto a seller. The platform courier-cost card comes first, marked platform: true (copying it sells at cost).\n\nNeeds a **platform admin** session (you are signed in as one on this page).\n\nSource: `backend/src/routes/adminSellerProfile.ts:195`",
     "operationId": "get_v1_admin_rate_cards",
     "x-auth": "admin",
     "x-roles": [
@@ -4909,7 +4909,7 @@
      "Admin · Sellers"
     ],
     "summary": "POST /v1/admin/sellers/{sellerId}/assign-rate-card",
-    "description": "Needs a **platform admin** session (you are signed in as one on this page). Only these admin roles: `super_admin`, `operations_admin`; other admins get 403.\n\nSource: `backend/src/routes/adminSellerProfile.ts:204`",
+    "description": "Needs a **platform admin** session (you are signed in as one on this page). Only these admin roles: `super_admin`, `operations_admin`; other admins get 403.\n\nSource: `backend/src/routes/adminSellerProfile.ts:207`",
     "operationId": "post_v1_admin_sellers_sellerId_assign_rate_card",
     "x-auth": "admin",
     "x-roles": [
@@ -5091,7 +5091,7 @@
      "Admin · Sellers"
     ],
     "summary": "--- View as seller (impersonation) -------------------------------------",
-    "description": "Needs a **platform admin** session (you are signed in as one on this page).\n\n**Changes the browser session.** Calling it here signs you in or out of THIS admin session (seller and admin share one session cookie), so the explorer blocks it unless you allow session changes.\n\nSource: `backend/src/routes/adminSellerProfile.ts:352`",
+    "description": "Needs a **platform admin** session (you are signed in as one on this page).\n\n**Changes the browser session.** Calling it here signs you in or out of THIS admin session (seller and admin share one session cookie), so the explorer blocks it unless you allow session changes.\n\nSource: `backend/src/routes/adminSellerProfile.ts:355`",
     "operationId": "post_v1_admin_sellers_sellerId_impersonate",
     "x-auth": "admin",
     "x-roles": [
@@ -5210,7 +5210,7 @@
      "Admin · Sellers"
     ],
     "summary": "--- Seller performance + profitability ---------------------------------",
-    "description": "Needs a **platform admin** session (you are signed in as one on this page).\n\nSource: `backend/src/routes/adminSellerProfile.ts:291`",
+    "description": "Needs a **platform admin** session (you are signed in as one on this page).\n\nSource: `backend/src/routes/adminSellerProfile.ts:294`",
     "operationId": "get_v1_admin_sellers_sellerId_performance",
     "x-auth": "admin",
     "x-roles": [
@@ -5267,7 +5267,7 @@
      "Admin · Sellers"
     ],
     "summary": "--- Pincode access: block pincodes for one seller (optionally one courier) -",
-    "description": "Needs a **platform admin** session (you are signed in as one on this page).\n\nSource: `backend/src/routes/adminSellerProfile.ts:259`",
+    "description": "Needs a **platform admin** session (you are signed in as one on this page).\n\nSource: `backend/src/routes/adminSellerProfile.ts:262`",
     "operationId": "get_v1_admin_sellers_sellerId_pincode_blocks",
     "x-auth": "admin",
     "x-roles": [
@@ -5301,7 +5301,7 @@
      "Admin · Sellers"
     ],
     "summary": "POST /v1/admin/sellers/{sellerId}/pincode-blocks",
-    "description": "Needs a **platform admin** session (you are signed in as one on this page). Only these admin roles: `super_admin`, `operations_admin`; other admins get 403.\n\nSource: `backend/src/routes/adminSellerProfile.ts:268`",
+    "description": "Needs a **platform admin** session (you are signed in as one on this page). Only these admin roles: `super_admin`, `operations_admin`; other admins get 403.\n\nSource: `backend/src/routes/adminSellerProfile.ts:271`",
     "operationId": "post_v1_admin_sellers_sellerId_pincode_blocks",
     "x-auth": "admin",
     "x-roles": [
@@ -5374,7 +5374,7 @@
      "Admin · Sellers"
     ],
     "summary": "POST /v1/admin/sellers/{sellerId}/pincode-blocks/remove",
-    "description": "Needs a **platform admin** session (you are signed in as one on this page). Only these admin roles: `super_admin`, `operations_admin`; other admins get 403.\n\nSource: `backend/src/routes/adminSellerProfile.ts:280`",
+    "description": "Needs a **platform admin** session (you are signed in as one on this page). Only these admin roles: `super_admin`, `operations_admin`; other admins get 403.\n\nSource: `backend/src/routes/adminSellerProfile.ts:283`",
     "operationId": "post_v1_admin_sellers_sellerId_pincode_blocks_remove",
     "x-auth": "admin",
     "x-roles": [
@@ -5559,7 +5559,7 @@
      "Admin · Sellers"
     ],
     "summary": "Profit = Σ (rate given to the seller − rate got from the courier) over packets in the window. The courier rate is the active platform cost c",
-    "description": "Profit = Σ (rate given to the seller − rate got from the courier) over packets in the window. The courier rate is the active platform cost card (seller_id NULL) priced with the same slab maths.\n\nNeeds a **platform admin** session (you are signed in as one on this page).\n\nSource: `backend/src/routes/adminSellerProfile.ts:313`",
+    "description": "Profit = Σ (rate given to the seller − rate got from the courier) over packets in the window. The courier rate is the active platform cost card (seller_id NULL) priced with the same slab maths.\n\nNeeds a **platform admin** session (you are signed in as one on this page).\n\nSource: `backend/src/routes/adminSellerProfile.ts:316`",
     "operationId": "get_v1_admin_sellers_sellerId_profitability",
     "x-auth": "admin",
     "x-roles": [
@@ -5994,7 +5994,7 @@
      "Admin · Sellers"
     ],
     "summary": "--- Wallet notes: credit note adds money, debit note deducts ------------",
-    "description": "Needs a **platform admin** session (you are signed in as one on this page). Only these admin roles: `super_admin`, `finance_admin`; other admins get 403.\n\nSource: `backend/src/routes/adminSellerProfile.ts:230`",
+    "description": "Needs a **platform admin** session (you are signed in as one on this page). Only these admin roles: `super_admin`, `finance_admin`; other admins get 403.\n\nSource: `backend/src/routes/adminSellerProfile.ts:233`",
     "operationId": "post_v1_admin_sellers_sellerId_wallet_notes",
     "x-auth": "admin",
     "x-roles": [
@@ -8605,7 +8605,7 @@
      "Impersonation"
     ],
     "summary": "GET /v1/impersonation",
-    "description": "Public: no session needed.\n\nSource: `backend/src/routes/adminSellerProfile.ts:373`",
+    "description": "Public: no session needed.\n\nSource: `backend/src/routes/adminSellerProfile.ts:376`",
     "operationId": "get_v1_impersonation",
     "x-auth": "public",
     "responses": {
@@ -8622,7 +8622,7 @@
      "Impersonation"
     ],
     "summary": "POST /v1/impersonation/exit",
-    "description": "Public: no session needed.\n\n**Changes the browser session.** Calling it here signs you in or out of THIS admin session (seller and admin share one session cookie), so the explorer blocks it unless you allow session changes.\n\nSource: `backend/src/routes/adminSellerProfile.ts:378`",
+    "description": "Public: no session needed.\n\n**Changes the browser session.** Calling it here signs you in or out of THIS admin session (seller and admin share one session cookie), so the explorer blocks it unless you allow session changes.\n\nSource: `backend/src/routes/adminSellerProfile.ts:381`",
     "operationId": "post_v1_impersonation_exit",
     "x-auth": "public",
     "x-session-change": true,

@@ -103,7 +103,7 @@ export default function AdminRateAssign({ sellerId, mode, mobile }) {
   };
 
   const copyCard = async () => {
-    if (!copyFrom || !(await askConfirm({ title: 'Are you sure?', message: 'Copy that seller\'s rate card onto this seller? It replaces the card shown here (shipments already booked keep their price).', confirmLabel: 'Yes, continue', danger: true }))) return;
+    if (!copyFrom || !(await askConfirm({ title: 'Are you sure?', message: cards.find((c) => c.id === copyFrom)?.platform ? 'Copy the courier COST prices onto this seller? Until you raise them and save, the seller is charged exactly what the courier charges NEXGO (no margin). It replaces the card shown here.' : 'Copy that seller’s rate card onto this seller? It replaces the card shown here (shipments already booked keep their price).', confirmLabel: 'Yes, continue', danger: true }))) return;
     setBusy(true);
     try { await apiFetch(`/v1/admin/sellers/${sellerId}/assign-rate-card`, { method: 'POST', body: { sourceRateCardId: copyFrom } }); showToast('Rate card copied.'); setCopyFrom(''); await load(); }
     catch (e) { showToast(errText(e, 'Rate card could not be copied'), 'error'); } finally { setBusy(false); }
@@ -249,7 +249,7 @@ export default function AdminRateAssign({ sellerId, mode, mobile }) {
         <Btn primary disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save rates'}</Btn>
         <Btn disabled={busy} onClick={() => router.push('/admin/rate-cards')}>Cancel</Btn>
         <span style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center' }}>
-          <select aria-label="Copy another seller's rate card" style={{ ...FIELD, width: 260 }} value={copyFrom} onChange={(e) => setCopyFrom(e.target.value)}><option value="">Copy another seller&apos;s rates…</option>{cards.filter((c) => c.seller_name !== setup.seller.legal_name).map((c) => <option key={c.id} value={c.id}>{c.seller_name} ({c.nexgo_code}) · {c.name}</option>)}</select>
+          <select aria-label="Copy a rate card" style={{ ...FIELD, width: 260 }} value={copyFrom} onChange={(e) => setCopyFrom(e.target.value)}><option value="">Copy rates from…</option>{cards.filter((c) => c.seller_name !== setup.seller.legal_name).map((c) => <option key={c.id} value={c.id}>{c.platform ? 'Courier cost prices (no margin)' : `${c.seller_name} (${c.nexgo_code}) · ${c.name}`}</option>)}</select>
           <Btn disabled={!copyFrom || busy} onClick={copyCard}>Copy</Btn>
         </span>
       </div>
