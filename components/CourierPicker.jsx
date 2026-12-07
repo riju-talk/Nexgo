@@ -119,6 +119,7 @@ export default function CourierPicker({ services, value, onChange, placeholder =
                       {kind && <Tag tone="amber">{kind}</Tag>}
                       {!kind && s.type && <Tag>{label(s.type)}</Tag>}
                       {s.aggregator && <Tag tone="blue">{label(s.aggregator)}</Tag>}
+                      {s.bookable === false && <Tag tone="amber">Cannot book: no courier id</Tag>}
                       {on && <span aria-hidden="true" style={{ color: BLUE, fontWeight: 800 }}>✓</span>}
                     </div>
                   );

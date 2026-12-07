@@ -180,7 +180,7 @@ export async function adminSellerProfileRoutes(app: FastifyInstance) {
     if (!seller.rows[0]) return reply.code(404).send({ error: 'SELLER_NOT_FOUND' });
     const services = await db.query(
       `SELECT cs.id, cs.code, cs.display_name AS name, cs.service_type AS type, cp.code AS provider_code, cp.name AS provider_name, cp.aggregator, cp.supports_cod,
-              sca.state AS access_state, sca.cod_enabled
+              (cp.aggregator IS NULL OR cs.external_service_id IS NOT NULL) AS bookable, sca.state AS access_state, sca.cod_enabled
        FROM courier_services cs JOIN courier_providers cp ON cp.id = cs.provider_id AND cp.integration_state = 'live'
        LEFT JOIN seller_courier_access sca ON sca.service_id = cs.id AND sca.seller_id = $1
        WHERE cs.is_active ORDER BY cp.name, cs.display_name`, [sellerId]);

@@ -168,6 +168,29 @@ T('International and reverse services on the list are not added', !listed.some((
 const seeded = (await db.query("SELECT count(*)::int AS n FROM courier_services s JOIN courier_providers p ON p.id = s.provider_id WHERE p.aggregator = 'shiprocket' AND s.code IN ('amazon-shipping-surface-2kg-32', 'delhivery-surface-43', 'xpressbees-surface-5kg-25')")).rows[0].n;
 T('The bookable Shiprocket couriers are there after migrating (migration 0080)', seeded === 3, String(seeded));
 
+// ---- A Shiprocket service with no courier id (like "Xpressbees 250gm Surface", 2026-12-07) is never offered or used, even with access + a cheaper rate.
+const unmapped = (await db.query("INSERT INTO courier_services (provider_id, code, display_name, service_type, typical_delivery_days, max_delivery_days) VALUES ($1,$2,'Delhivery 250gm','surface',3,6) RETURNING id", [provider, code + '-250'])).rows[0].id;
+await db.query(`INSERT INTO seller_courier_access (seller_id, service_id, account_mode, state, cod_enabled, auto_assign_eligible) VALUES ($1,$2,'platform','enabled',true,true)`, [sellerId, unmapped]);
+await db.query(`INSERT INTO rate_card_rates (rate_card_id, service_id, zone_code, min_weight_g, base_weight_g, base_price_paise, additional_weight_g, additional_price_paise) VALUES ($1,$2,'national',0,500,100,500,0)`, [card, unmapped]);
+const opts = (await call('GET', '/v1/shipping/courier-options')).j.items.map((x) => x.service_code);
+T('A service with no courier id is not offered to the seller', !opts.includes(code + '-250') && opts.includes(code + '-surface'), JSON.stringify(opts));
+const [unOrder] = await makeOrders(1); await call('PATCH', `/v1/orders/${unOrder}/state`, { state: 'ready_to_ship' });
+const direct = await call('POST', '/v1/shipments/book', { orderId: unOrder, providerCode: code, serviceCode: code + '-250' }, { 'idempotency-key': 'unmapped-' + Date.now() });
+T('Booking it directly is refused with a plain reason, nothing sent to Shiprocket', direct.s >= 400 && direct.s < 500 && /not set up for booking/i.test(JSON.stringify(direct.j)), JSON.stringify([direct.s, direct.j]));
+const ub = await until(await queueBatch([unOrder]), (x) => !!x.finished_at);
+const unShip = (await db.query('SELECT cs.code FROM shipments sh JOIN courier_services cs ON cs.id = sh.service_id WHERE sh.order_id = $1', [unOrder])).rows[0];
+T('Auto-assign skips it and books the mapped courier', unShip?.code === code + '-surface', JSON.stringify([ub?.done, ub?.failed, unShip]));
+
+// ---- Once the aggregator gives the id, an admin sets it on Couriers and the service is bookable at once (no deploy).
+const clash = await adm.c('PATCH', `/v1/admin/courier-services/${unmapped}`, { externalServiceId: '10' });
+T('Setting an id another active service already uses is refused', clash.s === 409, JSON.stringify([clash.s, clash.j]));
+const setId = await adm.c('PATCH', `/v1/admin/courier-services/${unmapped}`, { externalServiceId: '6080' });
+const opts2 = (await call('GET', '/v1/shipping/courier-options')).j.items.map((x) => x.service_code);
+T('After the admin sets the courier id the service is offered to the seller', setId.s === 200 && opts2.includes(code + '-250'), JSON.stringify([setId.s, opts2]));
+T('Setting the id is audited', (await db.query("SELECT count(*)::int AS n FROM audit_events WHERE action = 'courier.service_id_set' AND target_id = $1", [unmapped])).rows[0].n === 1);
+const sellerTry = await call('PATCH', `/v1/admin/courier-services/${unmapped}`, { externalServiceId: '1' });
+T('A seller cannot set courier ids', sellerTry.s === 401 || sellerTry.s === 403, String(sellerTry.s));
+
 console.log(out.join('\n'));
 console.log(`\n${out.filter((x) => x.startsWith('PASS')).length}/${out.length} passed`);
 await db.end(); fake.close(); process.exit(0);

@@ -49,7 +49,7 @@ async function loadOptions(client: PoolClient, sellerId: string, destination: st
             EXISTS (SELECT 1 FROM courier_pincode_rules r WHERE r.service_id = cs.id AND r.rule_type = 'allowed' AND $4 LIKE r.destination_prefix || '%') AS allow_match
      FROM seller_courier_access sca
      JOIN courier_services cs ON cs.id = sca.service_id AND cs.is_active
-     JOIN courier_providers cp ON cp.id = cs.provider_id AND cp.integration_state = 'live'
+     JOIN courier_providers cp ON cp.id = cs.provider_id AND cp.integration_state = 'live' AND (cp.aggregator IS NULL OR cs.external_service_id IS NOT NULL)
      LEFT JOIN LATERAL (
        SELECT id FROM rate_cards WHERE seller_id = sca.seller_id AND state = 'active' AND effective_from <= now() AND (effective_to IS NULL OR effective_to > now())
        ORDER BY effective_from DESC LIMIT 1
@@ -98,7 +98,7 @@ export async function shippingRoutes(app: FastifyInstance) {
                 sca.cod_enabled, sca.auto_assign_eligible
          FROM seller_courier_access sca
          JOIN courier_services cs ON cs.id = sca.service_id AND cs.is_active
-         JOIN courier_providers cp ON cp.id = cs.provider_id AND cp.integration_state = 'live'
+         JOIN courier_providers cp ON cp.id = cs.provider_id AND cp.integration_state = 'live' AND (cp.aggregator IS NULL OR cs.external_service_id IS NOT NULL)
          WHERE sca.seller_id = $1 AND sca.state = 'enabled'
          ORDER BY cp.name, cs.display_name`, [sellerId]);
       return { items: result.rows };
