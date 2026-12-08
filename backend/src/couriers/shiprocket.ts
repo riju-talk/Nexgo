@@ -254,7 +254,7 @@ export class ShiprocketAdapter implements CourierAdapter {
     try { res = await this.call('GET', `/courier/serviceability/?pickup_postcode=${d.warehouse.pincode}&delivery_postcode=${d.consignee.pincode}&weight=${kg(d.package.weightG)}&cod=${request.paymentMode === 'cod' ? 1 : 0}`); }
     catch (e) { if (e instanceof ShiprocketError && e.statusCode === 422 && /serviceab|courier|pincode/i.test(e.detail)) throw lane(`This courier cannot serve ${d.consignee.pincode} from this warehouse.`); throw e; }
     const ok = availableCouriers(res).some((c) => String(c.courier_company_id) === courierId);
-    if (!ok) throw lane(`This courier cannot serve ${d.consignee.pincode} from this warehouse${request.paymentMode === 'cod' ? ' for cash on delivery' : ''}.`);
+    if (!ok) throw lane(`This courier cannot serve ${d.consignee.pincode} from this warehouse for a ${kg(d.package.weightG)} kg parcel${request.paymentMode === 'cod' ? ' with cash on delivery' : ''}. Some courier products take light parcels only: choose another courier.`);
   }
 
   /** A booking that went through also tells the rest of the system that Shiprocket accepts bookings (any earlier refusal for balance is over). */

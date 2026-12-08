@@ -191,6 +191,25 @@ T('Setting the id is audited', (await db.query("SELECT count(*)::int AS n FROM a
 const sellerTry = await call('PATCH', `/v1/admin/courier-services/${unmapped}`, { externalServiceId: '1' });
 T('A seller cannot set courier ids', sellerTry.s === 401 || sellerTry.s === 403, String(sellerTry.s));
 
+// ---- The rate card of a courier says what happens to a parcel heavier than its base weight: 'split' = parts of the base weight, each booked and charged on its own.
+await db.query("UPDATE rate_card_rates SET base_weight_g = 250, overweight_mode = 'split' WHERE rate_card_id = $1 AND service_id = $2", [card, svc]);
+const walletBefore = await wallet();
+const [bigOrder] = await makeOrders(1); // 300 g
+const sb = await until(await queueBatch([bigOrder]), (x) => !!x.finished_at);
+const kids = (await db.query("SELECT o.order_number, o.state::text st, o.total_weight_g w, sh.awb, sh.shipping_charge_paise::int ch FROM orders o LEFT JOIN shipments sh ON sh.order_id = o.id WHERE o.seller_id = $1 AND o.order_number LIKE $2 ORDER BY o.order_number", [sellerId, `SR${stamp}%-S%`])).rows;
+const parentRow = (await db.query("SELECT state::text st, notes FROM orders WHERE id = $1", [bigOrder])).rows[0];
+T('Rate card says split: a 300 g order on a 250 g base becomes a 250 g and a 50 g parcel, both booked through the queue', sb && sb.assigned === 1 && kids.length === 2 && kids.every((k) => k.awb && k.st === 'booked') && kids[0].w === 250 && kids[1].w === 50, JSON.stringify([sb && { a: sb.assigned, f: sb.failed, why: sb.results?.find((x) => !x.ok)?.error }, kids]));
+T('Each part is charged its own base price (two charges), and the wallet shows exactly that', kids.length === 2 && kids.every((k) => k.ch === 5000) && (await wallet()) === walletBefore - 10000, JSON.stringify([kids.map((k) => k.ch), walletBefore - (await wallet())]));
+T('The original order is cancelled with a note saying where it went', parentRow.st === 'cancelled' && /Split into/.test(parentRow.notes || ''), JSON.stringify(parentRow));
+const [bigOrder2] = await makeOrders(1); await call('PATCH', `/v1/orders/${bigOrder2}/state`, { state: 'ready_to_ship' });
+const svcCode = (await db.query('SELECT code FROM courier_services WHERE id = $1', [svc])).rows[0].code;
+const q = await call('POST', '/v1/shipping/quotes', { destinationPincode: '400002', pickupPincode: '400001', weightG: 300, paymentMode: 'prepaid', orderValue: 500 }); const qt = JSON.stringify(q.j || {});
+T('The quote says it ships as 2 parcels', /"parts":2/.test(qt), qt.slice(0, 300));
+const direct2 = await call('POST', '/v1/shipments/book', { orderId: bigOrder2, providerCode: code, serviceCode: svcCode }, { 'idempotency-key': 'split-direct-' + Date.now() });
+const kids2 = (await db.query("SELECT o.order_number, sh.awb FROM orders o JOIN shipments sh ON sh.order_id = o.id WHERE o.seller_id = $1 AND o.notes LIKE $2", [sellerId, `%of order SR${stamp}%`])).rows;
+T('Book now on the same courier splits and books both parts (one response, two AWBs)', direct2.s === 201 && /,/.test(direct2.j?.shipment?.awb || '') && kids2.length >= 4, JSON.stringify([direct2.s, direct2.j, kids2.length]));
+await db.query("UPDATE rate_card_rates SET overweight_mode = 'step' WHERE rate_card_id = $1 AND service_id = $2", [card, svc]);
+
 console.log(out.join('\n'));
 console.log(`\n${out.filter((x) => x.startsWith('PASS')).length}/${out.length} passed`);
 await db.end(); fake.close(); process.exit(0);

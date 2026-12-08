@@ -232,12 +232,19 @@ export default function AdminRateAssign({ sellerId, mode, mobile }) {
                   </table>
                 </div>
                 <details style={{ borderTop: '1px solid var(--ops-border)', padding: '10px 20px' }}>
-                  <summary style={{ cursor: 'pointer', fontSize: 13, color: 'var(--ops-muted)' }}>COD charges and weight slab start</summary>
+                  <summary style={{ cursor: 'pointer', fontSize: 13, color: 'var(--ops-muted)' }}>COD charges, weight slab start and heavier parcels{s.overweight === 'split' ? ' (shipped in parts)' : ''}</summary>
                   <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', padding: '12px 0 4px', alignItems: 'end' }}>
                     <Label>COD charge (₹)<input style={{ ...FIELD, width: 110 }} inputMode="decimal" value={s.codFee} onChange={(e) => patchSlab(s.key, { codFee: e.target.value })} /></Label>
                     <Label>COD (% of order value)<input style={{ ...FIELD, width: 150 }} inputMode="decimal" value={s.codPct} onChange={(e) => patchSlab(s.key, { codPct: e.target.value })} /></Label>
                     <Label>Slab starts at (kg)<input style={{ ...FIELD, width: 110 }} inputMode="decimal" value={s.fromKg} onChange={(e) => patchSlab(s.key, { fromKg: e.target.value })} /></Label>
+                    <Label>Parcel heavier than the weight above
+                      <select style={{ ...FIELD, width: 330 }} value={s.overweight || 'step'} onChange={(e) => patchSlab(s.key, { overweight: e.target.value })}>
+                        <option value="step">One parcel: charge the additional weight steps</option>
+                        <option value="split">Ship in parts of the weight above, charge each part</option>
+                      </select>
+                    </Label>
                   </div>
+                  <div style={{ fontSize: 12, color: 'var(--ops-muted)', paddingBottom: 6 }}>Courier products work differently. With the second choice, a 350 g parcel on a 250 g courier becomes two orders (250 g and 100 g) that are booked and charged one by one, with the same Book / Choose courier buttons.</div>
                 </details>
               </div>
             );

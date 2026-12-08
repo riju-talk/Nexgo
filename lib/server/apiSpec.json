@@ -808,7 +808,7 @@
      "Admin · Auth"
     ],
     "summary": "Registered platform admins only. Always answers 202 so the form never reveals who is an admin.",
-    "description": "Public: no session needed.\n\nSource: `backend/src/routes/admin.ts:106`",
+    "description": "Public: no session needed.\n\nSource: `backend/src/routes/admin.ts:107`",
     "operationId": "post_v1_admin_auth_forgot_password",
     "x-auth": "public",
     "requestBody": {
@@ -848,7 +848,7 @@
      "Admin · Auth"
     ],
     "summary": "POST /v1/admin/auth/login",
-    "description": "Public: no session needed.\n\nSource: `backend/src/routes/admin.ts:74`",
+    "description": "Public: no session needed.\n\nSource: `backend/src/routes/admin.ts:75`",
     "operationId": "post_v1_admin_auth_login",
     "x-auth": "public",
     "requestBody": {
@@ -897,7 +897,7 @@
      "Admin · Auth"
     ],
     "summary": "POST /v1/admin/auth/logout",
-    "description": "Needs a **platform admin** session (you are signed in as one on this page).\n\n**Changes the browser session.** Calling it here signs you in or out of THIS admin session (seller and admin share one session cookie), so the explorer blocks it unless you allow session changes.\n\nSource: `backend/src/routes/admin.ts:126`",
+    "description": "Needs a **platform admin** session (you are signed in as one on this page).\n\n**Changes the browser session.** Calling it here signs you in or out of THIS admin session (seller and admin share one session cookie), so the explorer blocks it unless you allow session changes.\n\nSource: `backend/src/routes/admin.ts:127`",
     "operationId": "post_v1_admin_auth_logout",
     "x-auth": "admin",
     "x-roles": [
@@ -1469,7 +1469,7 @@
      "Admin · Courier pincode rules"
     ],
     "summary": "GET /v1/admin/courier-pincode-rules",
-    "description": "Needs a **platform admin** session (you are signed in as one on this page).\n\nSource: `backend/src/routes/admin.ts:155`",
+    "description": "Needs a **platform admin** session (you are signed in as one on this page).\n\nSource: `backend/src/routes/admin.ts:156`",
     "operationId": "get_v1_admin_courier_pincode_rules",
     "x-auth": "admin",
     "x-roles": [
@@ -1493,7 +1493,7 @@
      "Admin · Courier pincode rules"
     ],
     "summary": "POST /v1/admin/courier-pincode-rules",
-    "description": "Needs a **platform admin** session (you are signed in as one on this page). Only these admin roles: `super_admin`, `operations_admin`; other admins get 403.\n\nSource: `backend/src/routes/admin.ts:159`",
+    "description": "Needs a **platform admin** session (you are signed in as one on this page). Only these admin roles: `super_admin`, `operations_admin`; other admins get 403.\n\nSource: `backend/src/routes/admin.ts:160`",
     "operationId": "post_v1_admin_courier_pincode_rules",
     "x-auth": "admin",
     "x-roles": [
@@ -1558,7 +1558,7 @@
      "Admin · Courier pincode rules"
     ],
     "summary": "DELETE /v1/admin/courier-pincode-rules/{ruleId}",
-    "description": "Needs a **platform admin** session (you are signed in as one on this page). Only these admin roles: `super_admin`, `operations_admin`; other admins get 403.\n\nSource: `backend/src/routes/admin.ts:165`",
+    "description": "Needs a **platform admin** session (you are signed in as one on this page). Only these admin roles: `super_admin`, `operations_admin`; other admins get 403.\n\nSource: `backend/src/routes/admin.ts:166`",
     "operationId": "delete_v1_admin_courier_pincode_rules_ruleId",
     "x-auth": "admin",
     "x-roles": [
@@ -1598,7 +1598,7 @@
      "Admin · Courier services"
     ],
     "summary": "Set (or correct) the aggregator's courier id on an existing service, e.g. when Shiprocket gives the id of \"Xpressbees 250gm Surface\" (2026-1",
-    "description": "Set (or correct) the aggregator's courier id on an existing service, e.g. when Shiprocket gives the id of \"Xpressbees 250gm Surface\" (2026-12-07).\r A service on an aggregator with no id is never offered or booked; setting it here makes it bookable at once, no deploy needed.\n\nNeeds a **platform admin** session (you are signed in as one on this page). Only these admin roles: `super_admin`, `operations_admin`; other admins get 403.\n\nSource: `backend/src/routes/admin.ts:197`",
+    "description": "Set (or correct) the aggregator's courier id on an existing service, e.g. when Shiprocket gives the id of \"Xpressbees 250gm Surface\" (2026-12-07).\r A service on an aggregator with no id is never offered or booked; setting it here makes it bookable at once, no deploy needed.\n\nNeeds a **platform admin** session (you are signed in as one on this page). Only these admin roles: `super_admin`, `operations_admin`; other admins get 403.\n\nSource: `backend/src/routes/admin.ts:198`",
     "operationId": "patch_v1_admin_courier_services_serviceId",
     "x-auth": "admin",
     "x-roles": [
@@ -1792,7 +1792,7 @@
      "Admin · Couriers"
     ],
     "summary": "GET /v1/admin/couriers",
-    "description": "Needs a **platform admin** session (you are signed in as one on this page).\n\nSource: `backend/src/routes/admin.ts:142`",
+    "description": "Needs a **platform admin** session (you are signed in as one on this page).\n\nSource: `backend/src/routes/admin.ts:143`",
     "operationId": "get_v1_admin_couriers",
     "x-auth": "admin",
     "x-roles": [
@@ -1816,7 +1816,7 @@
      "Admin · Couriers"
     ],
     "summary": "POST /v1/admin/couriers",
-    "description": "Needs a **platform admin** session (you are signed in as one on this page). Only these admin roles: `super_admin`, `operations_admin`; other admins get 403.\n\nThe input has extra cross-field checks in code (refine).\n\nSource: `backend/src/routes/admin.ts:173`",
+    "description": "Needs a **platform admin** session (you are signed in as one on this page). Only these admin roles: `super_admin`, `operations_admin`; other admins get 403.\n\nThe input has extra cross-field checks in code (refine).\n\nSource: `backend/src/routes/admin.ts:174`",
     "operationId": "post_v1_admin_couriers",
     "x-auth": "admin",
     "x-roles": [
@@ -3629,7 +3629,7 @@
      "Admin · Me"
     ],
     "summary": "GET /v1/admin/me",
-    "description": "Needs a **platform admin** session (you are signed in as one on this page).\n\nSource: `backend/src/routes/admin.ts:134`",
+    "description": "Needs a **platform admin** session (you are signed in as one on this page).\n\nSource: `backend/src/routes/admin.ts:135`",
     "operationId": "get_v1_admin_me",
     "x-auth": "admin",
     "x-roles": [
@@ -5042,7 +5042,7 @@
      "Admin · Sellers"
     ],
     "summary": "PUT /v1/admin/sellers/{sellerId}/courier-access",
-    "description": "Needs a **platform admin** session (you are signed in as one on this page). Only these admin roles: `super_admin`, `operations_admin`; other admins get 403.\n\nSource: `backend/src/routes/admin.ts:217`",
+    "description": "Needs a **platform admin** session (you are signed in as one on this page). Only these admin roles: `super_admin`, `operations_admin`; other admins get 403.\n\nSource: `backend/src/routes/admin.ts:218`",
     "operationId": "put_v1_admin_sellers_sellerId_courier_access",
     "x-auth": "admin",
     "x-roles": [
@@ -5723,7 +5723,7 @@
      "Admin · Sellers"
     ],
     "summary": "POST /v1/admin/sellers/{sellerId}/rate-cards",
-    "description": "Needs a **platform admin** session (you are signed in as one on this page). Only these admin roles: `super_admin`, `operations_admin`; other admins get 403.\n\nSource: `backend/src/routes/admin.ts:235`",
+    "description": "Needs a **platform admin** session (you are signed in as one on this page). Only these admin roles: `super_admin`, `operations_admin`; other admins get 403.\n\nSource: `backend/src/routes/admin.ts:236`",
     "operationId": "post_v1_admin_sellers_sellerId_rate_cards",
     "x-auth": "admin",
     "x-roles": [
@@ -5776,6 +5776,14 @@
              "type": "integer",
              "minimum": 0,
              "default": 0
+            },
+            "overweightMode": {
+             "type": "string",
+             "enum": [
+              "step",
+              "split"
+             ],
+             "default": "step"
             },
             "baseWeightG": {
              "type": "integer",
@@ -8436,7 +8444,7 @@
      "Customers"
     ],
     "summary": "GET /v1/customers",
-    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/operations.ts:147`",
+    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/operations.ts:248`",
     "operationId": "get_v1_customers",
     "x-auth": "seller",
     "parameters": [
@@ -9958,7 +9966,7 @@
      "Orders"
     ],
     "summary": "GET /v1/orders",
-    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/operations.ts:156`",
+    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/operations.ts:257`",
     "operationId": "get_v1_orders",
     "x-auth": "seller",
     "parameters": [
@@ -10058,7 +10066,7 @@
      "Orders"
     ],
     "summary": "POST /v1/orders",
-    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nThe input has extra cross-field checks in code (refine).\n\nSource: `backend/src/routes/operations.ts:240`",
+    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nThe input has extra cross-field checks in code (refine).\n\nSource: `backend/src/routes/operations.ts:288`",
     "operationId": "post_v1_orders",
     "x-auth": "seller",
     "requestBody": {
@@ -10329,8 +10337,8 @@
     "tags": [
      "Orders"
     ],
-    "summary": "Bulk upload: up to 50 orders per request instead of one request per order (the API allows 300 requests a minute, so a 5,000-order sheet\r wou",
-    "description": "Bulk upload: up to 50 orders per request instead of one request per order (the API allows 300 requests a minute, so a 5,000-order sheet\r would otherwise take more than 15 minutes). Each order is validated and saved on its own: one bad order never blocks the others.\n\nNeeds a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/operations.ts:246`",
+    "summary": "Bulk upload: up to 50 orders per request instead of one request per order (the API allows 300 requests a minute, so a 5,000-order sheet woul",
+    "description": "Bulk upload: up to 50 orders per request instead of one request per order (the API allows 300 requests a minute, so a 5,000-order sheet would otherwise take more than 15 minutes). Each order is validated and saved on its own: one bad order never blocks the others.\n\nNeeds a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/operations.ts:294`",
     "operationId": "post_v1_orders_bulk",
     "x-auth": "seller",
     "requestBody": {
@@ -10376,7 +10384,7 @@
      "Orders"
     ],
     "summary": "GET /v1/orders/{orderId}",
-    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/operations.ts:167`",
+    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/operations.ts:268`",
     "operationId": "get_v1_orders_orderId",
     "x-auth": "seller",
     "parameters": [
@@ -10409,7 +10417,7 @@
      "Orders"
     ],
     "summary": "Clone: a fresh, unshipped copy of an order (same consignee, products, parcel and charges) under a new order number \"<number>-C1\", \"-C2\" ...",
-    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/operations.ts:309`",
+    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/operations.ts:357`",
     "operationId": "post_v1_orders_orderId_clone",
     "x-auth": "seller",
     "parameters": [
@@ -10455,7 +10463,7 @@
      "Orders"
     ],
     "summary": "Rectify an order that never got a courier (Track > Needs fixing): consignee, payment and parcel can change until a shipment exists.",
-    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nThe input has extra cross-field checks in code (refine).\n\nSource: `backend/src/routes/operations.ts:283`",
+    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nThe input has extra cross-field checks in code (refine).\n\nSource: `backend/src/routes/operations.ts:331`",
     "operationId": "patch_v1_orders_orderId_details",
     "x-auth": "seller",
     "parameters": [
@@ -10618,7 +10626,7 @@
      "Orders"
     ],
     "summary": "PATCH /v1/orders/{orderId}/state",
-    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/operations.ts:331`",
+    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/operations.ts:379`",
     "operationId": "patch_v1_orders_orderId_state",
     "x-auth": "seller",
     "parameters": [
@@ -10738,7 +10746,7 @@
      "Products"
     ],
     "summary": "GET /v1/products",
-    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/operations.ts:148`",
+    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/operations.ts:249`",
     "operationId": "get_v1_products",
     "x-auth": "seller",
     "responses": {
@@ -10755,7 +10763,7 @@
      "Products"
     ],
     "summary": "POST /v1/products",
-    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/operations.ts:149`",
+    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/operations.ts:250`",
     "operationId": "post_v1_products",
     "x-auth": "seller",
     "requestBody": {
@@ -12609,7 +12617,7 @@
      "Shipments"
     ],
     "summary": "Seller shipment register: everything the Track page filters, groups and exports on, in one round trip.",
-    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/shipments.ts:374`",
+    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/shipments.ts:396`",
     "operationId": "get_v1_shipments",
     "x-auth": "seller",
     "parameters": [
@@ -12761,8 +12769,8 @@
     "tags": [
      "Shipments"
     ],
-    "summary": "Courier allocation by the seller's priority list (Settings > Courier rules: priority 1, 2, 3 ...). For each order the first courier\r service",
-    "description": "Courier allocation by the seller's priority list (Settings > Courier rules: priority 1, 2, 3 ...). For each order the first courier\r service that is serviceable and bookable wins; unlisted couriers are tried last. Orders nobody can take come back with the reason.\n\nNeeds a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/shipments.ts:497`",
+    "summary": "Courier allocation by the seller's priority list (Settings > Courier rules: priority 1, 2, 3 ...). For each order the first courier service ",
+    "description": "Courier allocation by the seller's priority list (Settings > Courier rules: priority 1, 2, 3 ...). For each order the first courier service that is serviceable and bookable wins; unlisted couriers are tried last. Orders nobody can take come back with the reason.\n\nNeeds a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/shipments.ts:530`",
     "operationId": "post_v1_shipments_auto_assign",
     "x-auth": "seller",
     "requestBody": {
@@ -12819,7 +12827,7 @@
      "Shipments"
     ],
     "summary": "POST /v1/shipments/book",
-    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/shipments.ts:485`",
+    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/shipments.ts:507`",
     "operationId": "post_v1_shipments_book",
     "x-auth": "seller",
     "parameters": [
@@ -12864,8 +12872,8 @@
      }
     },
     "responses": {
-     "200": {
-      "description": "Success"
+     "201": {
+      "description": "Created"
      },
      "400": {
       "description": "Invalid input"
@@ -12885,7 +12893,7 @@
      "Shipments"
     ],
     "summary": "Up to 50 at once. Each cancel is its own transaction (a courier refusing one never undoes the others) and they run one after another because",
-    "description": "Up to 50 at once. Each cancel is its own transaction (a courier refusing one never undoes the others) and they run one after another because the\r wallet lock serialises them anyway; a 22 s budget keeps it inside the 30 s function limit, and whatever is left is reported so it can be retried.\n\nNeeds a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/shipments.ts:512`",
+    "description": "Up to 50 at once. Each cancel is its own transaction (a courier refusing one never undoes the others) and they run one after another because the wallet lock serialises them anyway; a 22 s budget keeps it inside the 30 s function limit, and whatever is left is reported so it can be retried.\n\nNeeds a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/shipments.ts:545`",
     "operationId": "post_v1_shipments_bulk_cancel",
     "x-auth": "seller",
     "requestBody": {
@@ -13039,7 +13047,7 @@
      "Shipments"
     ],
     "summary": "Everything the printable shipping label and tax invoice need, for up to 100 shipments at once (see /documents/label and /documents/invoice).",
-    "description": "Everything the printable shipping label and tax invoice need, for up to 100 shipments at once (see /documents/label and /documents/invoice).\r Assigns the order's invoice number on first use.\n\nNeeds a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/shipments.ts:440`",
+    "description": "Everything the printable shipping label and tax invoice need, for up to 100 shipments at once (see /documents/label and /documents/invoice). Assigns the order's invoice number on first use.\n\nNeeds a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/shipments.ts:462`",
     "operationId": "get_v1_shipments_documents",
     "x-auth": "seller",
     "parameters": [
@@ -13335,7 +13343,7 @@
      "Shipments"
     ],
     "summary": "Tags: distinct list for filters, and bulk add/remove on selected shipments.",
-    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/shipments.ts:467`",
+    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/shipments.ts:489`",
     "operationId": "get_v1_shipments_tags",
     "x-auth": "seller",
     "responses": {
@@ -13352,7 +13360,7 @@
      "Shipments"
     ],
     "summary": "POST /v1/shipments/tags",
-    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/shipments.ts:471`",
+    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/shipments.ts:493`",
     "operationId": "post_v1_shipments_tags",
     "x-auth": "seller",
     "requestBody": {
@@ -13423,7 +13431,7 @@
      "Shipments"
     ],
     "summary": "POST /v1/shipments/track-bulk",
-    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/shipments.ts:417`",
+    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/shipments.ts:439`",
     "operationId": "post_v1_shipments_track_bulk",
     "x-auth": "seller",
     "requestBody": {
@@ -13475,7 +13483,7 @@
      "Shipments"
     ],
     "summary": "GET /v1/shipments/{shipmentId}",
-    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/shipments.ts:481`",
+    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/shipments.ts:503`",
     "operationId": "get_v1_shipments_shipmentId",
     "x-auth": "seller",
     "parameters": [
@@ -13508,7 +13516,7 @@
      "Shipments"
     ],
     "summary": "POST /v1/shipments/{shipmentId}/cancel",
-    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/shipments.ts:509`",
+    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/shipments.ts:542`",
     "operationId": "post_v1_shipments_shipmentId_cancel",
     "x-auth": "seller",
     "parameters": [
@@ -13551,7 +13559,7 @@
      "Shipments"
     ],
     "summary": "GET /v1/shipments/{shipmentId}/label",
-    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/shipments.ts:525`",
+    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/shipments.ts:558`",
     "operationId": "get_v1_shipments_shipmentId_label",
     "x-auth": "seller",
     "parameters": [
@@ -13585,7 +13593,7 @@
      "Shipments"
     ],
     "summary": "The old server-side \"label\" was a stub PDF with no address and no barcode: never offered (DOC-001). Labels are printed from /documents/label",
-    "description": "The old server-side \"label\" was a stub PDF with no address and no barcode: never offered (DOC-001). Labels are printed from /documents/label.\n\nNeeds a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/shipments.ts:524`",
+    "description": "The old server-side \"label\" was a stub PDF with no address and no barcode: never offered (DOC-001). Labels are printed from /documents/label.\n\nNeeds a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/shipments.ts:557`",
     "operationId": "post_v1_shipments_shipmentId_label",
     "x-auth": "seller",
     "parameters": [
@@ -13663,7 +13671,7 @@
      "Shipping"
     ],
     "summary": "GET /v1/shipping/courier-options",
-    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/shipping.ts:96`",
+    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/shipping.ts:94`",
     "operationId": "get_v1_shipping_courier_options",
     "x-auth": "seller",
     "responses": {
@@ -13682,7 +13690,7 @@
      "Shipping"
     ],
     "summary": "Priced, bookable options for one parcel: only couriers that can actually ship it.",
-    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/shipping.ts:112`",
+    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/shipping.ts:110`",
     "operationId": "post_v1_shipping_quotes",
     "x-auth": "seller",
     "requestBody": {
@@ -13790,7 +13798,7 @@
      "Shipping"
     ],
     "summary": "Coverage view: every enabled courier for a pickup → delivery lane, serviceable or not, with the reason.",
-    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/shipping.ts:136`",
+    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/shipping.ts:134`",
     "operationId": "post_v1_shipping_serviceability",
     "x-auth": "seller",
     "requestBody": {
@@ -14313,7 +14321,7 @@
      "Warehouses"
     ],
     "summary": "GET /v1/warehouses",
-    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/operations.ts:80`",
+    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/operations.ts:181`",
     "operationId": "get_v1_warehouses",
     "x-auth": "seller",
     "responses": {
@@ -14330,7 +14338,7 @@
      "Warehouses"
     ],
     "summary": "POST /v1/warehouses",
-    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nThe input has extra cross-field checks in code (refine).\n\nSource: `backend/src/routes/operations.ts:90`",
+    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nThe input has extra cross-field checks in code (refine).\n\nSource: `backend/src/routes/operations.ts:191`",
     "operationId": "post_v1_warehouses",
     "x-auth": "seller",
     "requestBody": {
@@ -14476,7 +14484,7 @@
      "Warehouses"
     ],
     "summary": "PATCH /v1/warehouses/{warehouseId}",
-    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nThe input has extra cross-field checks in code (refine).\n\nSource: `backend/src/routes/operations.ts:104`",
+    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nThe input has extra cross-field checks in code (refine).\n\nSource: `backend/src/routes/operations.ts:205`",
     "operationId": "patch_v1_warehouses_warehouseId",
     "x-auth": "seller",
     "parameters": [
@@ -14626,7 +14634,7 @@
      "Warehouses"
     ],
     "summary": "Soft delete: orders and shipments keep their pickup address. A new default is promoted if the default is removed.",
-    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/operations.ts:134`",
+    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/operations.ts:235`",
     "operationId": "delete_v1_warehouses_warehouseId",
     "x-auth": "seller",
     "parameters": [
@@ -14665,7 +14673,7 @@
      "Warehouses"
     ],
     "summary": "POST /v1/warehouses/{warehouseId}/default",
-    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/operations.ts:120`",
+    "description": "Needs a **seller** session (`POST /v1/auth/login`). An admin session gets 401 here: use *View as seller* on a seller profile to test these.\n\nSource: `backend/src/routes/operations.ts:221`",
     "operationId": "post_v1_warehouses_warehouseId_default",
     "x-auth": "seller",
     "parameters": [
