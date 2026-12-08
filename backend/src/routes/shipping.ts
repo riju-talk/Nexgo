@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { serviceMaxWeightG } from '../lib/serviceWeightLimit.js';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { withSellerTransaction } from '../db/client.js';
@@ -67,7 +68,9 @@ async function loadOptions(client: PoolClient, sellerId: string, destination: st
 
 function describe(row: OptionRow, dest: PincodeInfo | null, pickup: PincodeInfo | null, chargeableG: number, cod: boolean, orderValuePaise = 0) {
   const hasRate = row.base_price_paise !== null;
+  const maxG = serviceMaxWeightG(row.service_name);
   const reason = serviceabilityReason({ blocked: row.blocked, hasAllow: row.has_allow, allowMatch: row.allow_match, servesOda: row.serves_oda, courierCod: row.cod_enabled && row.supports_cod, hasRate }, dest, cod)
+    ?? (maxG !== null && chargeableG > maxG ? `Only for parcels up to ${maxG} g` : null)
     ?? (row.refused_reason ? 'Not available on this lane right now (the courier network refused it recently)' : null);
   const codAvailable = row.cod_enabled && row.supports_cod && (dest?.cod_available ?? true);
   const pricing = hasRate ? calculateRate(row as unknown as RateRow, chargeableG, cod, orderValuePaise) : null;

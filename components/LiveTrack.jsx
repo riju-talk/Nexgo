@@ -16,6 +16,7 @@ import { cancelInBackground } from '@/lib/cancelBatches';
 import { ActiveCancelBanner, BatchProgressDialog } from './BatchProgress';
 import { setJobModal } from '@/lib/jobProgress';
 import CourierChooser, { ActiveAssignBanner } from './CourierChooser';
+import OrderEditDialog from './OrderEditDialog';
 
 const CARD = { background: 'var(--nx-surface)', border: '1px solid var(--nx-border)', borderRadius: 12, boxShadow: '0 1px 2px rgba(20,44,66,.04), 0 10px 28px rgba(20,44,66,.055)' };
 const FIELD = { height: 36, boxSizing: 'border-box', border: `1px solid ${T.INPUT_BORDER}`, borderRadius: 8, background: T.SURFACE, color: T.TEXT, padding: '0 10px', fontSize: 13, outline: 'none' };
@@ -299,6 +300,7 @@ export default function LiveTrack({ mobile }) {
 
   // Selection is kept by id across batches (a Map of id -> the row, or just { id, kind, state } when it came from "select all matching").
   const [picked, setPicked] = useState(() => new Map());
+  const [editOrder, setEditOrder] = useState(null); const [cloning, setCloning] = useState(false);
   const pickedList = useMemo(() => [...picked.values()], [picked]);
   useEffect(() => { setPicked(new Map()); }, [tab, qf]); // eslint-disable-line react-hooks/set-state-in-effect -- a selection belongs to one tab and filter set
   const set = (k) => (e) => { setF((x) => ({ ...x, [k]: e.target.value })); };
@@ -372,6 +374,23 @@ export default function LiveTrack({ mobile }) {
     setPicked(new Map()); await load();
   };
   // Orders that never got a courier: nothing was booked, so nothing is charged or refunded.
+  // Clone = a fresh unshipped copy under a new order number (<number>-C1, -C2 ...); works on any order, shipped or not. Edit = one order that has no courier yet.
+  const orderIdOf = (r) => (isUnassigned(r) || r.kind === 'order' ? r.id : r.order_id);
+  const cloneSelected = async () => {
+    const ids = [...new Set((await fullPicked()).map(orderIdOf).filter(Boolean))];
+    if (!ids.length) return;
+    if (ids.length > 50) return showToast('Clone up to 50 orders at a time.', 'error');
+    if (!(await askConfirm({ title: `Clone ${ids.length} order${ids.length === 1 ? '' : 's'}?`, message: 'Each copy is a new order with the same customer, products and parcel, and a new order number ending -C1. It goes to Ready to ship; nothing is booked.', confirmLabel: 'Clone' }))) return;
+    setCloning(true); const made = []; let failed = 0; let why = '';
+    for (const id of ids) {
+      try { made.push(await apiFetch(`/v1/orders/${id}/clone`, { method: 'POST' })); }
+      catch (e) { failed += 1; why = why || (e instanceof ApiError ? e.message : 'Could not clone'); }
+    }
+    setCloning(false); setPicked(new Map());
+    showToast(failed ? `${made.length} cloned, ${failed} failed: ${why}` : `${made.length} order${made.length === 1 ? '' : 's'} cloned: ${made.slice(0, 3).map((m) => m.orderNumber).join(', ')}${made.length > 3 ? '…' : ''}`, failed ? 'error' : undefined);
+    load();
+  };
+  const editSelected = async () => { const rows = await fullPicked(); if (rows.length === 1 && isUnassigned(rows[0])) setEditOrder(rows[0]); };
   const cancelOrders = async () => {
     const chosen = pickedList.filter(isUnassigned);
     if (!chosen.length) return;
@@ -548,6 +567,8 @@ export default function LiveTrack({ mobile }) {
         <div style={{ ...CARD, padding: '9px 12px', marginBottom: 12, display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', background: 'rgba(56,119,252,.08)', boxShadow: 'none' }}>
           <b style={{ fontSize: 13, color: T.TEXT }}>{picked.size} selected</b>
           <Btn small onClick={() => fullPicked().then((rows) => copyText(rows.map((r) => r.awb).filter(Boolean).join('\n'), showToast, 'AWBs copied'))}>Copy AWBs</Btn>
+          <Btn small loading={cloning} onClick={cloneSelected}>Clone order{picked.size === 1 ? '' : 's'}</Btn>
+          {picked.size === 1 && pickedList.every(isUnassigned) && <Btn small onClick={editSelected}>Edit order</Btn>}
           {pickedList.some(isUnassigned) && <><Btn small primary onClick={() => setChooser(pickedList.filter(isUnassigned))}>Choose courier</Btn><Btn small loading={!!cancelDlg?.running} onClick={cancelOrders}>Cancel orders</Btn></>}
           {pickedList.some((r) => !isUnassigned(r) && r.kind !== 'order') && <><Btn small onClick={async () => downloadManifest((await fullPicked()).filter((r) => !isUnassigned(r)), 'xlsx')}>Manifest (Excel)</Btn><Btn small onClick={async () => downloadManifest((await fullPicked()).filter((r) => !isUnassigned(r)), 'csv')}>Manifest (CSV)</Btn></>}
           <Btn small onClick={() => printSelected('label')}>Print labels</Btn>
@@ -603,6 +624,7 @@ export default function LiveTrack({ mobile }) {
             )}
           </section>
           {chooser && <CourierChooser orders={chooser} onClose={() => setChooser(null)} onDone={async () => { setChooser(null); setSelectedId(null); setPicked(new Map()); await load(); }} />}
+          {editOrder && <OrderEditDialog order={editOrder} onClose={() => setEditOrder(null)} onSaved={() => { setEditOrder(null); setPicked(new Map()); showToast('Order updated.'); load(); }} />}
           {selected && <Detail key={selected.id} shipment={selected} mobile={mobile} reload={load} onChoose={setChooser} onClose={() => setSelectedId(null)} />}
         </div>
       )}
