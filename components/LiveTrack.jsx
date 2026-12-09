@@ -467,12 +467,14 @@ export default function LiveTrack({ mobile }) {
   };
   // Only shipments the courier has not picked up can be cancelled; the rest are left alone and counted so nothing is silently skipped.
   const cancelSelected = async () => {
-    const chosen = pickedList.filter((r) => !isUnassigned(r));
-    const ids = chosen.filter((r) => ['booked', 'pickup_pending', 'pickup_scheduled'].includes(r.state)).map((r) => r.id);
-    if (!ids.length) return showToast('None of the selected shipments can be cancelled. Only shipments that are not yet picked up can.', 'error');
-    const skipped = chosen.length - ids.length;
-    if (!(await askConfirm({ title: 'Are you sure?', message: `Cancel ${ids.length} shipment${ids.length === 1 ? '' : 's'}? The shipping charges are credited back to your wallet.${skipped ? ` ${skipped} selected shipment${skipped === 1 ? ' is' : 's are'} already picked up and will be left as they are.` : ''}`, confirmLabel: 'Yes, continue', danger: true }))) return;
-    await runCancel({ shipmentIds: ids, orderIds: [] });
+    const orders = pickedList.filter(isUnassigned).map((r) => r.id);
+    const ids = pickedList.filter((r) => !isUnassigned(r) && ['booked', 'pickup_pending', 'pickup_scheduled'].includes(r.state)).map((r) => r.id);
+    if (!ids.length && !orders.length) return;
+    const parts = [];
+    if (ids.length) parts.push(`${ids.length} shipment${ids.length === 1 ? '' : 's'} (charges credited back to your wallet)`);
+    if (orders.length) parts.push(`${orders.length} order${orders.length === 1 ? '' : 's'} not yet shipped`);
+    if (!(await askConfirm({ title: 'Are you sure?', message: `Cancel ${parts.join(' and ')}?`, confirmLabel: 'Yes, continue', danger: true }))) return;
+    await runCancel({ shipmentIds: ids, orderIds: orders });
   };
   const allOnPage = items.length > 0 && items.every((r) => picked.has(r.id));
   const togglePage = () => setPicked((m) => { const n = new Map(m); items.forEach((r) => (allOnPage ? n.delete(r.id) : n.set(r.id, r))); return n; });
