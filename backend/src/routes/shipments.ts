@@ -382,6 +382,7 @@ export async function shipmentRoutes(app: FastifyInstance) {
               o.package_length_mm, o.package_width_mm, o.package_height_mm,
               c.full_name AS customer_name, c.phone AS customer_phone, c.city AS customer_city, c.pincode AS customer_pincode,
               c.address_line_1 AS customer_address1, c.address_line_2 AS customer_address2, c.landmark AS customer_landmark, c.state AS customer_state, c.email AS customer_email,
+              c.company_name AS customer_company_name, c.alternate_phone AS customer_alternate_phone,
               w.name AS warehouse_name, w.pincode AS warehouse_pincode, w.city AS warehouse_city,
               it.quantity, it.product_names,
               ${READY_SQL} AS ready
@@ -441,6 +442,7 @@ export async function shipmentRoutes(app: FastifyInstance) {
                 o.shipping_charges_paise, o.transaction_charges_paise, o.gift_wrap_paise, o.other_charges_paise, o.discount_paise, o.total_weight_g,
                 o.package_length_mm, o.package_width_mm, o.package_height_mm,
                 c.full_name AS customer_name, c.phone AS customer_phone, c.address_line_1, c.address_line_2, c.landmark, c.city AS customer_city, c.state AS customer_state, c.pincode AS customer_pincode,
+                c.company_name AS customer_company_name, c.alternate_phone AS customer_alternate_phone,
                 w.name AS warehouse_name, w.contact_name, w.phone AS warehouse_phone, w.email AS warehouse_email, w.address_line_1 AS wh_line_1, w.address_line_2 AS wh_line_2, w.city AS wh_city, w.state AS wh_state, w.pincode AS wh_pincode,
                 sl.legal_name AS seller_name, k.gstin AS seller_gstin, k.registered_address AS seller_address,
                 (SELECT COALESCE(json_agg(json_build_object('sku', i.sku, 'name', i.name, 'hsn', i.hsn_code, 'quantity', i.quantity, 'unitPricePaise', i.unit_price_paise) ORDER BY i.created_at), '[]'::json) FROM order_items i WHERE i.order_id = o.id) AS items

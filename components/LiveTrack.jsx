@@ -16,6 +16,7 @@ import { cancelInBackground } from '@/lib/cancelBatches';
 import { ActiveCancelBanner, BatchProgressDialog } from './BatchProgress';
 import { setJobModal } from '@/lib/jobProgress';
 import CourierChooser, { ActiveAssignBanner } from './CourierChooser';
+import EditOrderModal from './EditOrderModal';
 
 const CARD = { background: 'var(--nx-surface)', border: '1px solid var(--nx-border)', borderRadius: 12, boxShadow: '0 1px 2px rgba(20,44,66,.04), 0 10px 28px rgba(20,44,66,.055)' };
 const FIELD = { height: 36, boxSizing: 'border-box', border: `1px solid ${T.INPUT_BORDER}`, borderRadius: 8, background: T.SURFACE, color: T.TEXT, padding: '0 10px', fontSize: 13, outline: 'none' };
@@ -109,7 +110,7 @@ const copyText = (text, showToast, done) => { navigator.clipboard?.writeText(tex
 
 // Auto-assign couriers to not-yet-shipped orders using the seller's courier priority list (Settings > Courier rules).
 
-function Detail({ shipment, mobile, onClose, reload, onChoose }) {
+function Detail({ shipment, mobile, onClose, reload, onChoose, onEdit }) {
   const { showToast, nav } = useAppState();
   const [events, setEvents] = useState(null);
   const cancellable = ['booked', 'pickup_pending', 'pickup_scheduled'].includes(shipment.state);
@@ -161,14 +162,14 @@ function Detail({ shipment, mobile, onClose, reload, onChoose }) {
       </div>
       {(() => { const n = courierNote(shipment); return n ? <div style={{ marginTop: 12, padding: '8px 10px', borderRadius: 8, background: `${n.tone}14`, color: n.tone, fontSize: 12.5, fontWeight: 650 }}>{n.text}</div> : null; })()}
       {delayed && <div style={{ marginTop: 12, padding: '8px 10px', borderRadius: 8, background: `${T.RED}12`, color: T.RED, fontSize: 12.5, fontWeight: 650 }}>Past its promised delivery date ({day(shipment.promised_delivery_at)}).</div>}
-      {failedOrder ? (shipment.state === 'ready' ? <div style={{ marginTop: 12, padding: '8px 10px', borderRadius: 8, background: `${T.GREEN}14`, color: T.TEXT, fontSize: 12.5, fontWeight: 650 }}>This order is ready. Click “Book now” in the list to choose a courier.</div> : <div style={{ marginTop: 12, padding: '8px 10px', borderRadius: 8, background: `${T.RED}12`, color: T.RED, fontSize: 12.5, fontWeight: 650 }}>This order needs fixing before a courier can be booked. Correct the order details (mobile number, address, pincode, weight and size), then book a courier.</div>) : <Progress state={shipment.state} />}
+      {failedOrder ? (shipment.state === 'ready' ? <div style={{ marginTop: 12, padding: '8px 10px', borderRadius: 8, background: `${T.GREEN}14`, color: T.TEXT, fontSize: 12.5, fontWeight: 650 }}>This order is ready. Click “Book now” in the list to choose a courier.</div> : <div style={{ marginTop: 12, padding: '8px 10px', borderRadius: 8, background: `${T.RED}12`, color: T.RED, fontSize: 12.5, fontWeight: 650 }}>This order needs fixing before a courier can be booked. Click “Edit order” below, correct the details (mobile number, address, pincode, weight and size) and save — a courier is assigned right after.</div>) : <Progress state={shipment.state} />}
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px 14px', margin: '14px 0', paddingTop: 14, borderTop: `1px solid ${T.DIVIDER}` }}>
         {facts.map(([k, v]) => (
           <div key={k} style={{ minWidth: 0 }}><span style={{ color: T.TEXT_MUTED, fontSize: 10.5, fontWeight: 800, letterSpacing: '.07em', textTransform: 'uppercase' }}>{k}</span><div style={{ marginTop: 4, color: T.TEXT, fontSize: 13, fontWeight: 620, wordBreak: 'break-word' }}>{v}</div></div>
         ))}
       </div>
       <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', marginBottom: 14 }}>
-        {failedOrder ? <Btn primary onClick={() => onChoose([shipment])}>Choose courier</Btn> : <><Btn primary onClick={() => openDocs('label', [shipment.id], showToast)}>Print label</Btn><Btn onClick={() => openDocs('invoice', [shipment.id], showToast)}>Invoice</Btn><Btn onClick={() => copyText(shipment.awb, showToast, 'AWB copied')}>Copy AWB</Btn></>}
+        {failedOrder ? <>{shipment.state === 'ready' && <Btn primary onClick={() => onChoose([shipment])}>Choose courier</Btn>}<Btn primary={shipment.state === 'failed'} onClick={() => onEdit && onEdit(shipment)}>{shipment.state === 'failed' ? 'Edit order' : 'Edit'}</Btn></> : <><Btn primary onClick={() => openDocs('label', [shipment.id], showToast)}>Print label</Btn><Btn onClick={() => openDocs('invoice', [shipment.id], showToast)}>Invoice</Btn><Btn onClick={() => copyText(shipment.awb, showToast, 'AWB copied')}>Copy AWB</Btn></>}
         {cancellable && <Btn danger loading={cancelling} onClick={cancelShipment}>Cancel shipment</Btn>}
         {shipment.state === 'ndr' && <Btn onClick={() => nav('ndr')}>Resolve NDR</Btn>}
         {RTO.includes(shipment.state) && <Btn onClick={() => nav('rto')}>View RTO</Btn>}
@@ -215,6 +216,7 @@ export default function LiveTrack({ mobile }) {
   const [working, setWorking] = useState('');
   const [exportFormat, setExportFormat] = useState('csv');
   const [selectedId, setSelectedId] = useState(null);
+  const [showEditModal, setShowEditModal] = useState(null);
   const fixInput = useRef(null);
   const [fixing, setFixing] = useState(false);
   const [fixReport, setFixReport] = useState(null);
@@ -528,7 +530,7 @@ export default function LiveTrack({ mobile }) {
       {tab === 'failed' && (
         <div style={{ ...CARD, padding: '12px 14px', marginBottom: 12, boxShadow: 'none' }}>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-            <div style={{ flex: '1 1 320px', fontSize: 12.5, color: T.TEXT_SECONDARY, lineHeight: 1.5 }}>These orders have no courier. Download the Excel file, correct what it flags (invalid mobile number, missing address, pincode, weight or size), then upload it to re-assign.</div>
+            <div style={{ flex: '1 1 320px', fontSize: 12.5, color: T.TEXT_SECONDARY, lineHeight: 1.5 }}>These orders have no courier. Fix one order at a time with its <b>Edit</b> button (invalid mobile number, missing address, pincode, weight or size) — saving also assigns a courier. For many orders at once, download the Excel file, correct what it flags, then upload it to re-assign.</div>
             <Btn onClick={() => downloadFailed('xlsx')}>Download Excel file</Btn>
             <Btn onClick={() => downloadFailed('csv')}>Download CSV file</Btn>
             <Btn primary disabled={fixing} onClick={() => fixInput.current?.click()}>{fixing ? 'Re-assigning…' : 'Upload corrected file'}</Btn>
@@ -591,7 +593,7 @@ export default function LiveTrack({ mobile }) {
                             <td style={CELL}>{r.awb ? <b style={{ fontFamily: T.MONO }}>{r.awb}</b> : <span style={{ color: T.TEXT_MUTED }}>—</span>}</td>
                             <td style={CELL}><span style={{ color: waTone(r.whatsapp_status), fontWeight: 650 }}>{WHATSAPP[r.whatsapp_status] || 'Not sent'}</span></td>
                             <td style={CELL}><Pill state={r.state} />{late && <small style={{ ...SUB, color: T.RED }}>Delayed · due {day(r.promised_delivery_at)}</small>}{(() => { const n = courierNote(r); return n ? <small style={{ ...SUB, color: n.tone, maxWidth: 190, whiteSpace: 'normal' }}>{n.text}</small> : null; })()}</td>
-                            <td style={CELL} onClick={(e) => e.stopPropagation()}><div style={{ display: 'flex', gap: 6 }}>{r.state === 'ready' && <Btn small primary onClick={() => setChooser([r])}>Book now</Btn>}<Btn small onClick={() => setSelectedId(r.id)}>{isUnassigned(r) ? 'Details' : 'Track'}</Btn>{r.awb && <Btn small onClick={() => openDocs('label', [r.id], showToast)}>Label</Btn>}</div></td>
+                            <td style={CELL} onClick={(e) => e.stopPropagation()}><div style={{ display: 'flex', gap: 6 }}>{r.state === 'ready' && <> <Btn small primary onClick={() => setChooser([r])}>Book now</Btn> <Btn small onClick={() => { setSelectedId(r.id); setTimeout(() => setShowEditModal(r), 100); }}>Edit</Btn> </>}{r.state === 'failed' && <Btn small primary onClick={() => { setSelectedId(r.id); setTimeout(() => setShowEditModal(r), 100); }}>Edit</Btn>} <Btn small onClick={() => setSelectedId(r.id)}>{isUnassigned(r) ? 'Details' : 'Track'}</Btn>{r.awb && <Btn small onClick={() => openDocs('label', [r.id], showToast)}>Label</Btn>}</div></td>
                           </tr>
                         );
                       })}
@@ -603,7 +605,32 @@ export default function LiveTrack({ mobile }) {
             )}
           </section>
           {chooser && <CourierChooser orders={chooser} onClose={() => setChooser(null)} onDone={async () => { setChooser(null); setSelectedId(null); setPicked(new Map()); await load(); }} />}
-          {selected && <Detail key={selected.id} shipment={selected} mobile={mobile} reload={load} onChoose={setChooser} onClose={() => setSelectedId(null)} />}
+          {selected && <Detail key={selected.id} shipment={selected} mobile={mobile} reload={load} onChoose={setChooser} onEdit={(s) => setShowEditModal(s)} onClose={() => setSelectedId(null)} />}
+          {showEditModal && (
+            <EditOrderModal
+              order={showEditModal}
+              onClose={() => setShowEditModal(null)}
+              onSaved={async (id) => {
+                // Details saved. A failed (Needs fixing) order now goes straight to courier assignment,
+                // the same by-priority booking the corrected-Excel path uses; a Ready order just refreshes.
+                if (showEditModal.state === 'failed') {
+                  try {
+                    const { results } = await assignInBatches([id]);
+                    const a = results?.[0];
+                    if (a?.ok) showToast(`Order fixed and booked${a.awb ? ` · ${a.courier || ''} · ${a.awb}` : ''}`);
+                    else if (a) showToast(`Details saved, but no courier yet: ${a.error || 'no courier could take this order'}`, 'error');
+                    else showToast('Details saved. The courier booking is running; check Track in a minute.');
+                  } catch (e) {
+                    showToast(`Details saved, but courier booking could not be followed from here (${e instanceof ApiError ? e.message : 'connection problem'}). It continues on our servers; check Track in a minute.`, 'error', 10000);
+                  }
+                } else {
+                  showToast('Order details updated successfully');
+                }
+                setSelectedId(null);
+                await load();
+              }}
+            />
+          )}
         </div>
       )}
     </div>
