@@ -76,6 +76,60 @@ const transitions: Record<string, readonly string[]> = { draft: ['new', 'cancell
 
 function getPrincipal(request: FastifyRequest) { if (!request.principal) throw Object.assign(new Error('Authentication required'), { statusCode: 401 }); return request.principal; }
 
+// Is the order being sent the one that already has this number? Same reference, buyer's phone, payment mode and amount. Anything else under the same number is a
+// conflict the seller must see: it used to be discarded silently as "already in NEXGO" (ORD-002).
+type Existing = { id: string; order_number: string; external_reference: string | null; payment_mode: string; total_paise: string; phone: string };
+const sameOrder = (i: z.infer<typeof orderInput>, e: Existing) => e.order_number === i.orderNumber && (i.externalReference ?? i.orderNumber) === (e.external_reference ?? e.order_number)
+  && e.phone.replace(/\D/g, '').slice(-10) === i.customer.phone.replace(/\D/g, '').slice(-10) && e.payment_mode === i.paymentMode && Number(e.total_paise) === orderTotals(i).total;
+// Set-based creation of many orders in ONE transaction: about a dozen statements for 50 orders instead of ~10 round trips per order (hosted Postgres
+// is ~150 ms away, so one order at a time made big sheets trickle in). Returns one entry per input, in order. Anything unusual (a rejected row, a
+// duplicate inside the batch, an order-number clash that is not a plain repeat) throws, and the caller falls back to the one-by-one path, which
+// reports each order's own error: the fast path can never change what a seller gets, only how quickly.
+const FALLBACK = Object.assign(new Error('batch fallback'), { fallback: true });
+export const createOrdersBatch = (p: ReturnType<typeof getPrincipal>, requestId: string, inputs: z.infer<typeof orderInput>[]) => withSellerTransaction(p.sellerId, async (client) => {
+  const numbers = inputs.map((i) => i.orderNumber); const refs = inputs.map((i) => i.externalReference ?? i.orderNumber);
+  if (new Set(numbers).size !== numbers.length || new Set(refs).size !== refs.length) throw FALLBACK;
+  const whIds = [...new Set(inputs.map((i) => i.warehouseId))];
+  const wh = await client.query('SELECT id FROM warehouses WHERE seller_id=$1 AND is_active AND id = ANY($2::uuid[])', [p.sellerId, whIds]);
+  if (wh.rowCount !== whIds.length) throw FALLBACK;
+  const clash = await client.query<Existing & { state: string }>('SELECT o.id, o.order_number, o.external_reference, o.state, o.payment_mode::text AS payment_mode, o.total_paise::text AS total_paise, c.phone FROM orders o JOIN customers c ON c.id = o.customer_id WHERE o.seller_id=$1 AND (o.order_number = ANY($2::text[]) OR o.external_reference = ANY($3::text[]))', [p.sellerId, numbers, refs]);
+  const existingByNumber = new Map<string, string>(); const cancelled: string[] = [];
+  for (const r of clash.rows) {
+    if (r.state === 'cancelled') cancelled.push(r.id);
+    else if (numbers.includes(r.order_number) && sameOrder(inputs[numbers.indexOf(r.order_number)], r)) existingByNumber.set(r.order_number, r.id);
+    else throw FALLBACK;
+  }
+  if (cancelled.length) await client.query(`UPDATE orders SET order_number = order_number || '-CXL-' || left(id::text, 6), external_reference = CASE WHEN external_reference IS NULL THEN NULL ELSE external_reference || '-CXL-' || left(id::text, 6) END, updated_at = now() WHERE id = ANY($1::uuid[])`, [cancelled]);
+  const fresh = inputs.filter((i) => !existingByNumber.has(i.orderNumber));
+  // A pincode that belongs to another state than the one typed is rejected per order: replay one by one so only that order fails.
+  const knownPins = await client.query<{ pincode: string; state: string }>('SELECT pincode, state FROM pincodes WHERE pincode = ANY($1::text[])', [[...new Set(fresh.map((i) => i.customer.pincode))]]);
+  const stateOf = new Map(knownPins.rows.map((r) => [r.pincode, r.state.toLowerCase()]));
+  if (fresh.some((i) => { const known = stateOf.get(i.customer.pincode); return !!known && !sameState(known, i.customer.state); })) throw FALLBACK;
+  const out = new Map<string, { id: string; existing: boolean }>();
+  for (const [n, id] of existingByNumber) out.set(n, { id, existing: true });
+  if (fresh.length) {
+    const customerIds = await customerIdsFor(client, p.sellerId, fresh.map((i) => i.customer));
+    const rows = fresh.map((i) => {
+      const t = orderTotals(i); const ch = i.charges; const pk = i.package;
+      return { warehouse_id: i.warehouseId, customer_id: customerIds.get(consigneeKey(i.customer)), order_number: i.orderNumber, external_reference: i.externalReference ?? i.orderNumber, order_flow: i.orderFlow, payment_mode: i.paymentMode, cod_amount_paise: i.codAmountPaise, subtotal_paise: t.subtotal, total_weight_g: t.deadWeight, notes: i.notes ?? null, channel: i.channel, pl: pk.lengthMm ?? null, pw: pk.widthMm ?? null, ph: pk.heightMm ?? null, vol: t.volumetric, ship: ch.shippingPaise, gift: ch.giftWrapPaise, txn: ch.transactionPaise, other: ch.otherPaise, disc: ch.discountPaise, tax_bps: ch.taxRateBps, tax: t.tax, total: t.total };
+    });
+    const created = await client.query<{ id: string; order_number: string }>(`INSERT INTO orders (seller_id,warehouse_id,customer_id,order_number,external_reference,order_flow,payment_mode,cod_amount_paise,subtotal_paise,total_weight_g,notes,state,channel,package_length_mm,package_width_mm,package_height_mm,volumetric_weight_g,shipping_charges_paise,gift_wrap_paise,transaction_charges_paise,other_charges_paise,discount_paise,tax_rate_bps,tax_paise,total_paise)
+      SELECT $1, x.warehouse_id, x.customer_id, x.order_number, x.external_reference, x.order_flow, x.payment_mode::payment_mode, x.cod_amount_paise, x.subtotal_paise, x.total_weight_g, x.notes, 'new'::order_state, x.channel, x.pl, x.pw, x.ph, x.vol, x.ship, x.gift, x.txn, x.other, x.disc, x.tax_bps, x.tax, x.total
+      FROM jsonb_to_recordset($2::jsonb) AS x(warehouse_id uuid, customer_id uuid, order_number text, external_reference text, order_flow text, payment_mode text, cod_amount_paise int, subtotal_paise int, total_weight_g int, notes text, channel text, pl int, pw int, ph int, vol int, ship int, gift int, txn int, other int, disc int, tax_bps int, tax int, total int) RETURNING id, order_number`, [p.sellerId, JSON.stringify(rows)]);
+    if (created.rowCount !== fresh.length) throw FALLBACK;
+    const idOf = new Map(created.rows.map((r) => [r.order_number, r.id]));
+    const items = fresh.flatMap((i) => i.items.map((it) => ({ order_id: idOf.get(i.orderNumber), product_id: it.productId ?? null, sku: it.sku, name: it.name, quantity: it.quantity, unit_price_paise: it.unitPricePaise, weight_g: it.weightG, hsn_code: it.hsnCode ?? null })));
+    await client.query(`INSERT INTO order_items (order_id,product_id,sku,name,quantity,unit_price_paise,weight_g,hsn_code)
+      SELECT x.order_id, x.product_id, x.sku, x.name, x.quantity, x.unit_price_paise, x.weight_g, x.hsn_code FROM jsonb_to_recordset($1::jsonb) AS x(order_id uuid, product_id uuid, sku text, name text, quantity int, unit_price_paise int, weight_g int, hsn_code text)`, [JSON.stringify(items)]);
+    if (fresh.some((i) => i.paymentMode === 'cod')) for (const i of fresh) await queueCodConfirmation(client, { sellerId: p.sellerId, orderId: idOf.get(i.orderNumber)!, paymentMode: i.paymentMode, channel: i.channel, customerName: i.customer.fullName, orderNumber: i.orderNumber });
+    await client.query(`INSERT INTO audit_events (seller_id, actor_user_id, action, target_type, target_id, request_id, metadata)
+      SELECT $1, $2, 'order.created', 'order', x.id, $3, jsonb_build_object('orderNumber', x.order_number, 'itemCount', x.item_count) FROM jsonb_to_recordset($4::jsonb) AS x(id text, order_number text, item_count int)`,
+      [p.sellerId, p.userId, requestId, JSON.stringify(fresh.map((i) => ({ id: idOf.get(i.orderNumber), order_number: i.orderNumber, item_count: i.items.length })))]);
+    for (const i of fresh) out.set(i.orderNumber, { id: idOf.get(i.orderNumber)!, existing: false });
+  }
+  return inputs.map((i) => out.get(i.orderNumber)!);
+});
+
 export async function operationsRoutes(app: FastifyInstance) {
   app.get('/v1/warehouses', { preHandler: requireSeller }, async (request) => {
     const p = getPrincipal(request); return withSellerTransaction(p.sellerId, async (client) => ({ items: (await client.query('SELECT * FROM warehouses WHERE seller_id = $1 ORDER BY is_active DESC, is_default DESC, name', [p.sellerId])).rows }));
@@ -168,11 +222,6 @@ export async function operationsRoutes(app: FastifyInstance) {
     const p = getPrincipal(request); const orderId = uuid.parse((request.params as { orderId: string }).orderId);
     return withSellerTransaction(p.sellerId, async (client) => { const order = await client.query('SELECT * FROM orders WHERE id=$1 AND seller_id=$2', [orderId, p.sellerId]); if (!order.rows[0]) throw Object.assign(new Error('Order not found'), { statusCode: 404 }); const items = await client.query('SELECT * FROM order_items WHERE order_id=$1 ORDER BY created_at', [orderId]); return { ...order.rows[0], items: items.rows }; });
   });
-  // Is the order being sent the one that already has this number? Same reference, buyer's phone, payment mode and amount. Anything else under the same number is a
-  // conflict the seller must see: it used to be discarded silently as "already in NEXGO" (ORD-002).
-  type Existing = { id: string; order_number: string; external_reference: string | null; payment_mode: string; total_paise: string; phone: string };
-  const sameOrder = (i: z.infer<typeof orderInput>, e: Existing) => e.order_number === i.orderNumber && (i.externalReference ?? i.orderNumber) === (e.external_reference ?? e.order_number)
-    && e.phone.replace(/\D/g, '').slice(-10) === i.customer.phone.replace(/\D/g, '').slice(-10) && e.payment_mode === i.paymentMode && Number(e.total_paise) === orderTotals(i).total;
   // One order in its own transaction. Shared by POST /v1/orders and POST /v1/orders/bulk, so both create orders exactly the same way.
   const createOrder = (p: ReturnType<typeof getPrincipal>, requestId: string, input: z.infer<typeof orderInput>) => withSellerTransaction(p.sellerId, async (client) => {
       const warehouse = await client.query('SELECT id FROM warehouses WHERE id=$1 AND seller_id=$2 AND is_active', [input.warehouseId, p.sellerId]); if (!warehouse.rows[0]) throw Object.assign(new Error('Active warehouse not found'), { statusCode: 422 });
@@ -188,54 +237,6 @@ export async function operationsRoutes(app: FastifyInstance) {
       await queueCodConfirmation(client, { sellerId: p.sellerId, orderId: result.rows[0].id, paymentMode: input.paymentMode, channel: input.channel, customerName: c.fullName, orderNumber: input.orderNumber });
       for (const item of input.items) await client.query('INSERT INTO order_items (order_id,product_id,sku,name,quantity,unit_price_paise,weight_g,hsn_code) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)', [result.rows[0].id, item.productId ?? null, item.sku, item.name, item.quantity, item.unitPricePaise, item.weightG, item.hsnCode ?? null]);
       await audit(client, { sellerId: p.sellerId, actorUserId: p.userId, action: 'order.created', targetType: 'order', targetId: result.rows[0].id, requestId: requestId, metadata: { orderNumber: input.orderNumber, itemCount: input.items.length } }); return result.rows[0];
-  });
-  // Set-based creation of many orders in ONE transaction: about a dozen statements for 50 orders instead of ~10 round trips per order (hosted Postgres
-  // is ~150 ms away, so one order at a time made big sheets trickle in). Returns one entry per input, in order. Anything unusual (a rejected row, a
-  // duplicate inside the batch, an order-number clash that is not a plain repeat) throws, and the caller falls back to the one-by-one path, which
-  // reports each order's own error: the fast path can never change what a seller gets, only how quickly.
-  const FALLBACK = Object.assign(new Error('batch fallback'), { fallback: true });
-  const createOrdersBatch = (p: ReturnType<typeof getPrincipal>, requestId: string, inputs: z.infer<typeof orderInput>[]) => withSellerTransaction(p.sellerId, async (client) => {
-    const numbers = inputs.map((i) => i.orderNumber); const refs = inputs.map((i) => i.externalReference ?? i.orderNumber);
-    if (new Set(numbers).size !== numbers.length || new Set(refs).size !== refs.length) throw FALLBACK;
-    const whIds = [...new Set(inputs.map((i) => i.warehouseId))];
-    const wh = await client.query('SELECT id FROM warehouses WHERE seller_id=$1 AND is_active AND id = ANY($2::uuid[])', [p.sellerId, whIds]);
-    if (wh.rowCount !== whIds.length) throw FALLBACK;
-    const clash = await client.query<Existing & { state: string }>('SELECT o.id, o.order_number, o.external_reference, o.state, o.payment_mode::text AS payment_mode, o.total_paise::text AS total_paise, c.phone FROM orders o JOIN customers c ON c.id = o.customer_id WHERE o.seller_id=$1 AND (o.order_number = ANY($2::text[]) OR o.external_reference = ANY($3::text[]))', [p.sellerId, numbers, refs]);
-    const existingByNumber = new Map<string, string>(); const cancelled: string[] = [];
-    for (const r of clash.rows) {
-      if (r.state === 'cancelled') cancelled.push(r.id);
-      else if (numbers.includes(r.order_number) && sameOrder(inputs[numbers.indexOf(r.order_number)], r)) existingByNumber.set(r.order_number, r.id);
-      else throw FALLBACK;
-    }
-    if (cancelled.length) await client.query(`UPDATE orders SET order_number = order_number || '-CXL-' || left(id::text, 6), external_reference = CASE WHEN external_reference IS NULL THEN NULL ELSE external_reference || '-CXL-' || left(id::text, 6) END, updated_at = now() WHERE id = ANY($1::uuid[])`, [cancelled]);
-    const fresh = inputs.filter((i) => !existingByNumber.has(i.orderNumber));
-    // A pincode that belongs to another state than the one typed is rejected per order: replay one by one so only that order fails.
-    const knownPins = await client.query<{ pincode: string; state: string }>('SELECT pincode, state FROM pincodes WHERE pincode = ANY($1::text[])', [[...new Set(fresh.map((i) => i.customer.pincode))]]);
-    const stateOf = new Map(knownPins.rows.map((r) => [r.pincode, r.state.toLowerCase()]));
-    if (fresh.some((i) => { const known = stateOf.get(i.customer.pincode); return !!known && !sameState(known, i.customer.state); })) throw FALLBACK;
-    const out = new Map<string, { id: string; existing: boolean }>();
-    for (const [n, id] of existingByNumber) out.set(n, { id, existing: true });
-    if (fresh.length) {
-      const customerIds = await customerIdsFor(client, p.sellerId, fresh.map((i) => i.customer));
-      const rows = fresh.map((i) => {
-        const t = orderTotals(i); const ch = i.charges; const pk = i.package;
-        return { warehouse_id: i.warehouseId, customer_id: customerIds.get(consigneeKey(i.customer)), order_number: i.orderNumber, external_reference: i.externalReference ?? i.orderNumber, order_flow: i.orderFlow, payment_mode: i.paymentMode, cod_amount_paise: i.codAmountPaise, subtotal_paise: t.subtotal, total_weight_g: t.deadWeight, notes: i.notes ?? null, channel: i.channel, pl: pk.lengthMm ?? null, pw: pk.widthMm ?? null, ph: pk.heightMm ?? null, vol: t.volumetric, ship: ch.shippingPaise, gift: ch.giftWrapPaise, txn: ch.transactionPaise, other: ch.otherPaise, disc: ch.discountPaise, tax_bps: ch.taxRateBps, tax: t.tax, total: t.total };
-      });
-      const created = await client.query<{ id: string; order_number: string }>(`INSERT INTO orders (seller_id,warehouse_id,customer_id,order_number,external_reference,order_flow,payment_mode,cod_amount_paise,subtotal_paise,total_weight_g,notes,state,channel,package_length_mm,package_width_mm,package_height_mm,volumetric_weight_g,shipping_charges_paise,gift_wrap_paise,transaction_charges_paise,other_charges_paise,discount_paise,tax_rate_bps,tax_paise,total_paise)
-        SELECT $1, x.warehouse_id, x.customer_id, x.order_number, x.external_reference, x.order_flow, x.payment_mode::payment_mode, x.cod_amount_paise, x.subtotal_paise, x.total_weight_g, x.notes, 'new'::order_state, x.channel, x.pl, x.pw, x.ph, x.vol, x.ship, x.gift, x.txn, x.other, x.disc, x.tax_bps, x.tax, x.total
-        FROM jsonb_to_recordset($2::jsonb) AS x(warehouse_id uuid, customer_id uuid, order_number text, external_reference text, order_flow text, payment_mode text, cod_amount_paise int, subtotal_paise int, total_weight_g int, notes text, channel text, pl int, pw int, ph int, vol int, ship int, gift int, txn int, other int, disc int, tax_bps int, tax int, total int) RETURNING id, order_number`, [p.sellerId, JSON.stringify(rows)]);
-      if (created.rowCount !== fresh.length) throw FALLBACK;
-      const idOf = new Map(created.rows.map((r) => [r.order_number, r.id]));
-      const items = fresh.flatMap((i) => i.items.map((it) => ({ order_id: idOf.get(i.orderNumber), product_id: it.productId ?? null, sku: it.sku, name: it.name, quantity: it.quantity, unit_price_paise: it.unitPricePaise, weight_g: it.weightG, hsn_code: it.hsnCode ?? null })));
-      await client.query(`INSERT INTO order_items (order_id,product_id,sku,name,quantity,unit_price_paise,weight_g,hsn_code)
-        SELECT x.order_id, x.product_id, x.sku, x.name, x.quantity, x.unit_price_paise, x.weight_g, x.hsn_code FROM jsonb_to_recordset($1::jsonb) AS x(order_id uuid, product_id uuid, sku text, name text, quantity int, unit_price_paise int, weight_g int, hsn_code text)`, [JSON.stringify(items)]);
-      if (fresh.some((i) => i.paymentMode === 'cod')) for (const i of fresh) await queueCodConfirmation(client, { sellerId: p.sellerId, orderId: idOf.get(i.orderNumber)!, paymentMode: i.paymentMode, channel: i.channel, customerName: i.customer.fullName, orderNumber: i.orderNumber });
-      await client.query(`INSERT INTO audit_events (seller_id, actor_user_id, action, target_type, target_id, request_id, metadata)
-        SELECT $1, $2, 'order.created', 'order', x.id, $3, jsonb_build_object('orderNumber', x.order_number, 'itemCount', x.item_count) FROM jsonb_to_recordset($4::jsonb) AS x(id text, order_number text, item_count int)`,
-        [p.sellerId, p.userId, requestId, JSON.stringify(fresh.map((i) => ({ id: idOf.get(i.orderNumber), order_number: i.orderNumber, item_count: i.items.length })))]);
-      for (const i of fresh) out.set(i.orderNumber, { id: idOf.get(i.orderNumber)!, existing: false });
-    }
-    return inputs.map((i) => out.get(i.orderNumber)!);
   });
   app.post('/v1/orders', { preHandler: [requireSeller, requireOnboarded('order')] }, async (request, reply) => {
     const input = orderInput.parse(request.body);

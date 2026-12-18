@@ -17,8 +17,9 @@ const API = 'http://127.0.0.1:4011';
 const HOOK = 'srhook-srhook-srhook-1234';
 const db = new pg.Client({ connectionString: (process.env.E2E_DATABASE_URL || 'postgresql://nx@127.0.0.1:5544/nxd') }); await db.connect();
 const out = []; const T = (n, ok, d = '') => out.push((ok ? 'PASS ' : 'FAIL ') + n + (d ? ' - ' + d : ''));
+const gross = (p) => p + Math.round((p * 1800) / 10000); // wallet debits carry 18% GST on top of the freight
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const fake = startFakeShiprocket({ port: 4666, latencyMs: 100, courierIds: [10] });
+const fake = startFakeShiprocket({ port: 4666, latencyMs: 100, courierIds: [10, 11] });
 
 // a Shiprocket-backed courier (an admin would add it with "+ Add courier")
 const code = 'srtest-' + Date.now().toString(36);
@@ -62,8 +63,9 @@ T('12 orders booked through Shiprocket by the queue, none failed', b && b.assign
 const ships = (await db.query(`SELECT awb, provider_shipment_id, shipping_charge_paise, provider_id FROM shipments WHERE seller_id = $1 AND state <> 'cancelled'`, [sellerId])).rows;
 T('12 shipments with 12 different Shiprocket AWBs, on the Shiprocket courier', ships.length === 12 && new Set(ships.map((s) => s.awb)).size === 12 && ships.every((s) => /^SRF/.test(s.awb) && s.provider_id === provider));
 T('Each shipment keeps the Shiprocket ORDER id (what cancel needs)', ships.every((s) => /^\d+$/.test(s.provider_shipment_id)) && new Set(ships.map((s) => s.provider_shipment_id)).size === 12);
-const charged = ships.reduce((s, x) => s + Number(x.shipping_charge_paise), 0);
+const charged = ships.reduce((s, x) => s + gross(Number(x.shipping_charge_paise)), 0);
 T('Wallet = start minus the 12 charges, once each', (await wallet()) === START - charged && charged > 0, JSON.stringify([await wallet(), START - charged]));
+for (let i = 0; i < 40 && (fake.stats.calls['POST /courier/generate/pickup'] || 0) < 12; i++) await sleep(250); // pickup requests follow the booking in the background lane
 T('One login, one pickup location, and per parcel one order / serviceability check / AWB / pickup request', fake.stats.calls['POST /auth/login'] === 1 && fake.stats.calls['POST /settings/company/addpickup'] === 1 && fake.stats.calls['POST /orders/create/adhoc'] === 12 && fake.stats.calls['GET /courier/serviceability/'] === 12 && fake.stats.calls['POST /courier/assign/awb'] === 12 && fake.stats.calls['POST /courier/generate/pickup'] === 12, JSON.stringify(fake.stats.calls));
 const ob = fake.stats.lastOrderBody;
 T('The order sent to Shiprocket has the right fields (Prepaid, kg, cm, pincodes, items, pickup name)', ob && ob.payment_method === 'Prepaid' && ob.weight === 0.3 && ob.length === 10 && ob.billing_pincode === '400002' && ob.billing_country === 'India' && ob.order_items[0].units === 1 && ob.order_items[0].selling_price === 500 && /^NX-/.test(ob.pickup_location) && ob.sub_total === 500, JSON.stringify({ pm: ob?.payment_method, w: ob?.weight, sub: ob?.sub_total }));
@@ -100,9 +102,11 @@ const s5 = ships[4]; const shipId5 = (await shipRow(s5.awb)).id; const w0 = awai
 const c1 = await call('POST', `/v1/shipments/${shipId5}/cancel`, {});
 T('Cancelling a booked parcel works', c1.s === 200 || c1.s === 202, JSON.stringify(c1.j).slice(0, 160));
 T('...it asked Shiprocket to cancel that parcel\'s ORDER id', fake.stats.cancels.includes(Number(s5.provider_shipment_id)), JSON.stringify(fake.stats.cancels));
-T('...and refunded the exact charge once', (await wallet()) === w0 + Number(s5.shipping_charge_paise), JSON.stringify([w0, await wallet(), s5.shipping_charge_paise]));
+T('...and refunded the exact charge once', (await wallet()) === w0 + gross(Number(s5.shipping_charge_paise)), JSON.stringify([w0, await wallet(), s5.shipping_charge_paise]));
+const gstRows = (await db.query(`SELECT entry_type, amount_paise::int a, gst_paise::int g FROM wallet_entries WHERE reference_id = $1 ORDER BY created_at`, [shipId5])).rows;
+T('The booking debit stores its 18% GST, and the refund returns the same GST', gstRows.length === 2 && gstRows[0].g === Math.round(Number(s5.shipping_charge_paise) * 0.18) && gstRows[0].a === gross(Number(s5.shipping_charge_paise)) && gstRows[1].entry_type === 'credit' && gstRows[1].g === gstRows[0].g && gstRows[1].a === gstRows[0].a, JSON.stringify(gstRows));
 await call('POST', `/v1/shipments/${shipId5}/cancel`, {});
-T('Cancelling again refunds nothing more', (await wallet()) === w0 + Number(s5.shipping_charge_paise));
+T('Cancelling again refunds nothing more', (await wallet()) === w0 + gross(Number(s5.shipping_charge_paise)));
 
 // ---- 5. the tracking poll (safety net) updates a parcel without any webhook
 const a6 = ships[5].awb;
@@ -157,15 +161,135 @@ return { adminLogin };
 })();
 const adm = await adminClient.adminLogin('admin@nexgo.in', 'Admin@456');
 const imp1 = await adm.c('POST', '/v1/admin/aggregators/shiprocket/import-couriers', {});
-const rows = (await db.query("SELECT s.external_service_id, s.service_provider FROM courier_services s JOIN courier_providers p ON p.id = s.provider_id WHERE p.aggregator = 'shiprocket' AND s.display_name LIKE 'Fake Courier%'")).rows;
+const rows = (await db.query("SELECT s.external_service_id, s.service_provider FROM courier_services s JOIN courier_providers p ON p.id = s.provider_id WHERE p.aggregator = 'shiprocket' AND s.external_service_id = '900'")).rows;
 T('Import couriers creates the Shiprocket courier services (labelled Shiprocket, id = courier_company_id)', imp1.s === 200 && imp1.j.offered >= 1 && rows.length >= 1 && rows.every((r) => r.service_provider === 'Shiprocket'), JSON.stringify([imp1.s, imp1.j, rows.length]));
 const imp2 = await adm.c('POST', '/v1/admin/aggregators/shiprocket/import-couriers', {});
 T('Importing again adds nothing new', imp2.s === 200 && imp2.j.newServices === 0 && imp2.j.newProviders === 0, JSON.stringify(imp2.j));
 const listed = (await db.query("SELECT s.display_name AS name, s.code FROM courier_services s JOIN courier_providers p ON p.id = s.provider_id WHERE p.aggregator = 'shiprocket' AND s.code IN ('blue-dart-air-900', 'aramex-worldwide-901', 'delhivery-back-surface-902')")).rows;
-T("Fetch couriers adds only couriers Shiprocket's price check offers: Blue Dart Air (only on the general courier list) is not added", !listed.some((r) => r.name === 'Blue Dart Air'), JSON.stringify(listed));
-T('International and reverse services on the general list are not added either', !listed.some((r) => r.name !== 'Blue Dart Air'), JSON.stringify(listed));
+T("Fetch couriers adds every active domestic courier on Shiprocket's courier list (Blue Dart Air)", listed.some((r) => r.name === 'Blue Dart Air'), JSON.stringify(listed));
+T('International and reverse services on the list are not added', !listed.some((r) => r.name !== 'Blue Dart Air'), JSON.stringify(listed));
 const seeded = (await db.query("SELECT count(*)::int AS n FROM courier_services s JOIN courier_providers p ON p.id = s.provider_id WHERE p.aggregator = 'shiprocket' AND s.code IN ('amazon-shipping-surface-2kg-32', 'delhivery-surface-43', 'xpressbees-surface-5kg-25')")).rows[0].n;
 T('The bookable Shiprocket couriers are there after migrating (migration 0080)', seeded === 3, String(seeded));
+
+// ---- A Shiprocket service with no courier id (like "Xpressbees 250gm Surface", 2026-12-07) is never offered or used, even with access + a cheaper rate.
+const unmapped = (await db.query("INSERT INTO courier_services (provider_id, code, display_name, service_type, typical_delivery_days, max_delivery_days) VALUES ($1,$2,'Delhivery 250gm','surface',3,6) RETURNING id", [provider, code + '-250'])).rows[0].id;
+await db.query(`INSERT INTO seller_courier_access (seller_id, service_id, account_mode, state, cod_enabled, auto_assign_eligible) VALUES ($1,$2,'platform','enabled',true,true)`, [sellerId, unmapped]);
+await db.query(`INSERT INTO rate_card_rates (rate_card_id, service_id, zone_code, min_weight_g, base_weight_g, base_price_paise, additional_weight_g, additional_price_paise) VALUES ($1,$2,'national',0,500,100,500,0)`, [card, unmapped]);
+const opts = (await call('GET', '/v1/shipping/courier-options')).j.items.map((x) => x.service_code);
+T('A service with no courier id is not offered to the seller', !opts.includes(code + '-250') && opts.includes(code + '-surface'), JSON.stringify(opts));
+const [unOrder] = await makeOrders(1); await call('PATCH', `/v1/orders/${unOrder}/state`, { state: 'ready_to_ship' });
+const direct = await call('POST', '/v1/shipments/book', { orderId: unOrder, providerCode: code, serviceCode: code + '-250' }, { 'idempotency-key': 'unmapped-' + Date.now() });
+T('Booking it directly is refused with a plain reason, nothing sent to Shiprocket', direct.s >= 400 && direct.s < 500 && /not set up for booking/i.test(JSON.stringify(direct.j)), JSON.stringify([direct.s, direct.j]));
+const ub = await until(await queueBatch([unOrder]), (x) => !!x.finished_at);
+const unShip = (await db.query('SELECT cs.code FROM shipments sh JOIN courier_services cs ON cs.id = sh.service_id WHERE sh.order_id = $1', [unOrder])).rows[0];
+T('Auto-assign skips it and books the mapped courier', unShip?.code === code + '-surface', JSON.stringify([ub?.done, ub?.failed, unShip]));
+
+// ---- Once the aggregator gives the id, an admin sets it on Couriers and the service is bookable at once (no deploy).
+const clash = await adm.c('PATCH', `/v1/admin/courier-services/${unmapped}`, { externalServiceId: '10' });
+T('Setting an id another active service already uses is refused', clash.s === 409, JSON.stringify([clash.s, clash.j]));
+const setId = await adm.c('PATCH', `/v1/admin/courier-services/${unmapped}`, { externalServiceId: '6080' });
+const opts2 = (await call('GET', '/v1/shipping/courier-options')).j.items.map((x) => x.service_code);
+T('After the admin sets the courier id the service is offered to the seller', setId.s === 200 && opts2.includes(code + '-250'), JSON.stringify([setId.s, opts2]));
+T('Setting the id is audited', (await db.query("SELECT count(*)::int AS n FROM audit_events WHERE action = 'courier.service_id_set' AND target_id = $1", [unmapped])).rows[0].n === 1);
+const sellerTry = await call('PATCH', `/v1/admin/courier-services/${unmapped}`, { externalServiceId: '1' });
+T('A seller cannot set courier ids', sellerTry.s === 401 || sellerTry.s === 403, String(sellerTry.s));
+
+// ---- A parcel heavier than the rate card's base weight is ONE shipment, charged base + additional weight.
+await db.query('UPDATE rate_card_rates SET base_weight_g = 250 WHERE rate_card_id = $1 AND service_id = $2', [card, svc]);
+const svcCode = (await db.query('SELECT code FROM courier_services WHERE id = $1', [svc])).rows[0].code;
+
+// ---- Shiprocket's price check is asked about THE chosen courier (its unfiltered list is a short, price-ranked selection)
+fake.mode.shortlist = 0; // the unfiltered list does not mention our courier at all (as when it is not among the cheapest)
+const [offList] = await makeOrders(1); // 300 g
+const offB = await until(await queueBatch([offList]), (x) => !!x.finished_at);
+T('A courier missing from Shiprocket\'s short price list is still booked (we ask about that courier)', offB && offB.assigned === 1 && offB.failed === 0, JSON.stringify(offB && { a: offB.assigned, f: offB.failed, why: offB.results?.find((x) => !x.ok)?.error }));
+fake.mode.maxWeight = { 10: 0.2 }; // the courier company has no other product here, so this one really is refused
+const [heavy] = await makeOrders(1); await call('PATCH', `/v1/orders/${heavy}/state`, { state: 'ready_to_ship' });
+const createdBefore = fake.stats.ordersCreated;
+const hb = await call('POST', '/v1/shipments/book', { orderId: heavy, providerCode: code, serviceCode: svcCode }, { 'idempotency-key': 'heavy-' + Date.now() });
+T('A 0.3 kg parcel on a product that stops below the rate card first weight is refused with the weight in the reason', hb.s === 422 && /0\.3 kg/.test(hb.j?.error || hb.j?.message || ''), JSON.stringify([hb.s, hb.j]));
+T('...and no stray order is left at Shiprocket (checked before the order is created)', fake.stats.ordersCreated === createdBefore, `${createdBefore} -> ${fake.stats.ordersCreated}`);
+const hasSvc = (list) => (list || []).some((x) => JSON.stringify(x).includes(svcCode));
+const q200 = await call('POST', '/v1/shipping/quotes', { destinationPincode: '400002', pickupPincode: '400001', weightG: 200, paymentMode: 'prepaid', orderValue: 500 });
+const q300 = await call('POST', '/v1/shipping/quotes', { destinationPincode: '400002', pickupPincode: '400001', weightG: 300, paymentMode: 'prepaid', orderValue: 500 });
+T('The refusal of a 0.3 kg parcel does not hide the courier for a 0.2 kg parcel on the same lane', hasSvc(q200.j?.quotes) && !hasSvc(q200.j?.unavailable), JSON.stringify(q200.j?.unavailable));
+T('...but a 0.3 kg parcel now shows it as not available, with the reason', !hasSvc(q300.j?.quotes) && hasSvc(q300.j?.unavailable), JSON.stringify(q300.j?.unavailable));
+const boxed = { destinationPincode: '400003', pickupPincode: '400001', weightG: 150, paymentMode: 'prepaid', orderValue: 500 };
+await db.query(`INSERT INTO courier_lane_refusals (service_id, pickup_pincode, destination_pincode, reason, refused_weight_g) VALUES ($1, '400001', '400003', 'box', 750)`, [svc]);
+const qBig = await call('POST', '/v1/shipping/quotes', { ...boxed, lengthMm: 300, widthMm: 250, heightMm: 50 });
+const qSmall = await call('POST', '/v1/shipping/quotes', { ...boxed, lengthMm: 180, widthMm: 100, heightMm: 30 });
+T('A refusal for a 0.75 kg box hides the courier for that box only, not for a small box of the same weight', !hasSvc(qBig.j?.quotes) && hasSvc(qSmall.j?.quotes), JSON.stringify([qBig.j?.unavailable, qSmall.j?.unavailable]));
+// The real case of 2026-12-18: 150 g, COD Rs 350, in a 30x25x5 cm box bills 750 g on a product that stops at 250 g. One parcel, one AWB, full COD, one
+// charge; the same company's heavier product (id 11) carries it.
+fake.mode.maxWeight = { 10: 0.25 }; await db.query('DELETE FROM courier_lane_refusals'); // the refusals provoked above
+await db.query(`INSERT INTO courier_services (provider_id, code, display_name, service_type, external_service_id, is_active) SELECT provider_id, 'heavier-11', 'Heavier product', service_type, '11', true FROM courier_services WHERE id = $1`, [svc]);
+for (const via of ['Book now', 'the assign queue']) {
+  const no = `BOX${via.length}${stamp}`; const w0 = await wallet(); const created0 = fake.stats.ordersCreated;
+  const id = (await call('POST', '/v1/orders/bulk', { orders: [{ warehouseId: wh.j.id, orderNumber: no, paymentMode: 'cod', codAmountPaise: 35000, customer: { fullName: 'Box Buyer', phone: '9876543210', addressLine1: '12 Road', city: 'Mumbai', state: 'Maharashtra', pincode: '400002' }, items: [{ sku: 'S', name: 'Item', quantity: 1, unitPricePaise: 35000, weightG: 150 }], package: { weightG: 150, lengthMm: 300, widthMm: 250, heightMm: 50 } }] })).j.results[0].id;
+  const quote = (await call('POST', '/v1/shipping/quotes', { destinationPincode: '400002', pickupPincode: '400001', weightG: 150, lengthMm: 300, widthMm: 250, heightMm: 50, paymentMode: 'cod', orderValue: 350 })).j.quotes.find((x) => x.service.code === svcCode);
+  let answer;
+  if (via === 'Book now') { await call('PATCH', `/v1/orders/${id}/state`, { state: 'ready_to_ship' }); answer = await call('POST', '/v1/shipments/book', { orderId: id, providerCode: code, serviceCode: svcCode }, { 'idempotency-key': 'box-now-' + Date.now() }); }
+  else answer = (await until(await queueBatch([id]), (x) => !!x.finished_at))?.results;
+  const rows = (await db.query('SELECT o.order_number, o.state::text st, o.cod_amount_paise::int cod, sh.awb, sh.chargeable_weight_g::int g, r.base_price_paise + ceil(500.0 / r.additional_weight_g)::int * r.additional_price_paise + r.cod_fee_paise AS due, sh.shipping_charge_paise::int ch FROM orders o LEFT JOIN shipments sh ON sh.order_id = o.id LEFT JOIN LATERAL (SELECT * FROM rate_card_rates WHERE rate_card_id = $3 AND service_id = $4 LIMIT 1) r ON true WHERE o.seller_id = $1 AND o.order_number LIKE $2', [sellerId, `${no}%`, card, svc])).rows;
+  T(`${via}: a 750 g box on a 250 g product is one order with one AWB and the full COD of 350`, rows.length === 1 && rows[0].awb && rows[0].st === 'booked' && rows[0].cod === 35000 && rows[0].g === 750 && fake.stats.ordersCreated === created0 + 1 && fake.stats.lastOrderBody.sub_total === 350, JSON.stringify([answer, rows]));
+  T('...booked on the same company\'s heavier product', String(fake.stats.assignBodies.at(-1).courier_id) === '11', JSON.stringify(fake.stats.assignBodies.at(-1)));
+  T('...charged once: base + additional weight + one COD fee, and the wallet pays exactly the quoted total incl. GST', rows[0]?.ch === Number(rows[0]?.due) && w0 - (await wallet()) === gross(rows[0].ch) && Math.round(quote.price.totalWithGst * 100) === w0 - (await wallet()) && Math.round((quote.price.freight + quote.price.codFee + quote.price.gst) * 100) === Math.round(quote.price.totalWithGst * 100), JSON.stringify([rows, quote?.price, w0 - (await wallet())]));
+}
+await db.query(`DELETE FROM courier_services WHERE code = 'heavier-11'`);
+fake.mode.shortlist = Infinity; fake.mode.maxWeight = {};
+
+// ---- monthly invoices: last month's used packets (cancelled ones left out), one invoice per seller, a second run creates nothing
+const lastMonth = `(date_trunc('month', now() AT TIME ZONE 'Asia/Kolkata') - interval '10 days') AT TIME ZONE 'Asia/Kolkata'`;
+const billable = (await db.query(`UPDATE shipments SET booked_at = ${lastMonth} WHERE id IN (SELECT id FROM shipments WHERE seller_id = $1 AND state <> 'cancelled' ORDER BY created_at LIMIT 3) RETURNING shipping_charge_paise::int c`, [sellerId])).rows;
+await db.query(`UPDATE shipments SET booked_at = ${lastMonth} WHERE seller_id = $1 AND state = 'cancelled'`, [sellerId]);
+const run1 = await adm.c('POST', '/v1/admin/invoices/generate-month', {});
+const inv = (await db.query('SELECT shipment_count::int n, subtotal_paise::int sub, gst_paise::int gst, period_start::text ps, period_end::text pe FROM invoices WHERE seller_id = $1', [sellerId])).rows;
+const sub = billable.reduce((x, r) => x + r.c, 0);
+T('Monthly invoice: last month, only the used (not cancelled) packets, GST 18% on top', run1.s === 200 && inv.length === 1 && inv[0].n === billable.length && inv[0].sub === sub && inv[0].gst === Math.floor(sub * 0.18) && inv[0].ps.endsWith('-01'), JSON.stringify({ s: run1.s, j: run1.j, inv, sub }));
+const run2 = await adm.c('POST', '/v1/admin/invoices/generate-month', {});
+T('Running the month again creates no second invoice', run2.s === 200 && (await db.query('SELECT count(*)::int n FROM invoices WHERE seller_id = $1', [sellerId])).rows[0].n === 1, JSON.stringify(run2.j));
+
+// ---- The pages show what the wallet really paid: a parcel booked before wallet debits carried GST (gst_paise NULL) shows no GST.
+const old = (await db.query(`SELECT s.id, s.awb, s.shipping_charge_paise::int c FROM shipments s WHERE s.seller_id = $1 AND s.state <> 'cancelled' ORDER BY s.created_at LIMIT 1`, [sellerId])).rows[0];
+await db.query('ALTER TABLE wallet_entries DISABLE TRIGGER USER'); // the ledger is append-only: only this test rewrites one row into its pre-GST form
+await db.query(`UPDATE wallet_entries SET amount_paise = amount_paise - gst_paise, gst_paise = NULL WHERE reference_type = 'shipment' AND reference_id = $1`, [old.id]);
+await db.query('ALTER TABLE wallet_entries ENABLE TRIGGER USER');
+const charges = (await call('GET', '/v1/billing/shipping-charges?pageSize=1000')).j;
+const paid = Number((await db.query(`SELECT COALESCE(SUM(CASE WHEN entry_type = 'debit' THEN amount_paise ELSE -amount_paise END),0)::bigint v FROM wallet_entries WHERE seller_id = $1 AND reference_type IN ('shipment','shipment_cancel','weight_dispute')`, [sellerId])).rows[0].v);
+const oldRow = charges.items.find((r) => r.awb === old.awb);
+T('Shipping charges: a pre-GST parcel shows no GST, the others do', oldRow.gst_paise === null && charges.items.some((r) => Number(r.gst_paise) > 0), JSON.stringify(oldRow));
+T('Shipping charges total = exactly what the wallet paid', charges.totalChargesPaise === paid && charges.items.reduce((n, r) => n + Number(r.total_paise) + Number(r.gst_paise || 0), 0) === paid, JSON.stringify([charges.totalChargesPaise, paid]));
+const dash = (await call('GET', '/v1/analytics/dashboard?days=29')).j;
+T('Dashboard shipping spend = exactly what the wallet paid', dash.metrics.shippingSpendPaise === paid, JSON.stringify([dash.metrics.shippingSpendPaise, paid]));
+
+// ---- GST on old parcels: checking charges nothing; a decision is recorded once, debits exactly its amount, and can never be edited
+const day = (offset) => new Date(Date.now() + 330 * 60_000 + offset * 86_400_000).toISOString().slice(0, 10);
+const gstUrl = `/v1/admin/sellers/${sellerId}/gst-arrears`; const w1 = await wallet(); const due = Math.round(old.c * 0.18);
+const seen = (await adm.c('GET', `${gstUrl}?from=${day(-60)}&to=${day(0)}`)).j;
+T('GST check finds only the pre-GST parcel and debits nothing', seen.parcels === 1 && seen.duePaise === due && (await wallet()) === w1, JSON.stringify(seen));
+const decision = { from: day(-60), to: day(0), expectedDuePaise: due, alreadyCollectedPaise: 200, chargePaise: due - 300, reason: 'Test: part collected by hand, 1 rupee waived', approvedBy: 'Test Owner' };
+const over = await adm.c('POST', gstUrl, { ...decision, chargePaise: due }); const stale = await adm.c('POST', gstUrl, { ...decision, expectedDuePaise: due + 1 }); const noReason = await adm.c('POST', gstUrl, { ...decision, reason: '' });
+T('Refused: more than the GST due, a stale figure, no reason', over.s === 422 && stale.s === 409 && noReason.s === 400 && (await wallet()) === w1, JSON.stringify([over.s, stale.s, noReason.s]));
+const both = await Promise.all([adm.c('POST', gstUrl, decision), adm.c('POST', gstUrl, decision)]);
+T('Two clicks at once record one decision and debit once', both.map((r) => r.s).sort().join() === '201,409' && (await wallet()) === w1 - (due - 300), JSON.stringify(both));
+const rec = (await adm.c('GET', `${gstUrl}?from=${day(-60)}&to=${day(0)}`)).j.decisions;
+T('The record keeps amounts, reason, approver and admin', rec.length === 1 && Number(rec[0].waived_paise) === 100 && rec[0].approved_by === 'Test Owner' && rec[0].decided_by === 'admin@nexgo.in' && rec[0].reason === decision.reason, JSON.stringify(rec));
+const locked = await Promise.all(['UPDATE gst_arrears_decisions SET charged_paise = 0', 'DELETE FROM gst_arrears_decisions'].map((sql) => db.query(sql).then(() => false, (e) => /append-only/.test(e.message))));
+T('A recorded decision cannot be changed or deleted', locked.every(Boolean));
+const line = (await call('GET', '/v1/billing/wallet?pageSize=5')).j.items.find((r) => r.txn_type === 'GST on earlier parcels');
+T('The seller sees the debit as GST in Wallet Transactions', Number(line?.debit_paise) === due - 300 && Number(line?.gst_paise) === due - 300, JSON.stringify(line));
+T('A seller cannot open or record GST decisions', [401, 403].includes((await call('GET', `${gstUrl}?from=${day(-60)}&to=${day(0)}`)).s) && [401, 403].includes((await call('POST', gstUrl, decision)).s));
+
+// ---- Publishing and copying a rate card store every price in its own column (runs last: both replace the seller's card)
+const COLS = 'zone_code, base_weight_g, base_price_paise, additional_weight_g, additional_price_paise, cod_fee_paise, cod_percent_bps, rto_base_price_paise, rto_additional_price_paise';
+const active = async () => (await db.query(`SELECT c.id, ${COLS} FROM rate_cards c JOIN rate_card_rates r ON r.rate_card_id = c.id WHERE c.seller_id = $1 AND c.state = 'active' ORDER BY c.effective_from DESC, c.created_at DESC LIMIT 1`, [sellerId])).rows[0];
+const want = ['national', 250, 5100, 500, 4500, 3000, 150, 4000, 3500];
+const pub = await adm.c('POST', `/v1/admin/sellers/${sellerId}/rate-cards`, { name: 'Published', replaceAll: true, rates: [{ serviceId: svc, baseWeightG: 250, basePricePaise: 5100, additionalWeightG: 500, additionalPricePaise: 4500, codFeePaise: 3000, codPercentBps: 150, fuelSurchargeBps: 0, rtoBasePricePaise: 4000, rtoAdditionalPricePaise: 3500 }] });
+const { id: pubId, ...pubRow } = await active();
+T('A published rate card keeps every price', pub.s < 300 && JSON.stringify(Object.values(pubRow)) === JSON.stringify(want), JSON.stringify([pub.s, pub.j, pubRow]));
+const cop = await adm.c('POST', `/v1/admin/sellers/${sellerId}/assign-rate-card`, { sourceRateCardId: pubId });
+const { id: copId, ...copRow } = await active();
+T('...and so does a copied one', cop.s < 300 && copId !== pubId && JSON.stringify(Object.values(copRow)) === JSON.stringify(want), JSON.stringify([cop.s, cop.j, copRow]));
 
 console.log(out.join('\n'));
 console.log(`\n${out.filter((x) => x.startsWith('PASS')).length}/${out.length} passed`);
